@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';">
   <title>Minova Cinema Player</title>
   <link rel="stylesheet" href="player-overlay.css">
 </head>
@@ -16,6 +16,7 @@
       </button>
       <div class="title-block"><span id="transport">NOW PLAYING · DIRECT PLAY</span><strong id="title">Minova Cinema</strong></div>
       <div class="status-badges"><span id="quality-badge">DIRECT PLAY</span><span id="enhancement-badge">GPU Balanced</span></div>
+      <button class="icon-button playback-info-button" data-action="playback-info" aria-label="Playback info" aria-expanded="false" aria-controls="track-menu" title="Playback info (I)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
       <div class="playback-window-controls" aria-label="Playback window controls">
         <button type="button" data-action="window-minimize" aria-label="Minimize playback window"><span class="minimize-glyph"></span></button>
         <button type="button" data-action="window-maximize" aria-label="Maximize playback window"><span class="maximize-glyph"></span></button>
@@ -29,6 +30,11 @@
 
     <footer class="player-chrome player-controls">
       <div class="timeline-row">
+        <div id="seek-preview" class="seek-preview" aria-hidden="true" hidden>
+          <img alt="" hidden>
+          <span class="seek-preview-time"></span>
+          <small class="seek-preview-status" hidden></small>
+        </div>
         <input id="seek" class="seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Playback position">
         <span id="time">0:00 / 0:00</span>
       </div>

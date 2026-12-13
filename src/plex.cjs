@@ -189,6 +189,7 @@ function mapMetadata(metadata = {}) {
     playback: part ? {
       directPath: part.key,
       partId: part.id || null,
+      previewIndex: String(part.indexes || '').toLowerCase().split(/[ ,]+/).includes('sd') ? 'sd' : null,
       audioStreams: streams.filter((stream) => stream.streamType === 2 && stream.id).map((stream) => ({
         id: stream.id,
         label: stream.displayTitle || stream.title || stream.language || `Audio ${stream.id}`,
@@ -315,6 +316,42 @@ class PlexClient {
   async details(ratingKey) {
     const payload = await this.request(`/library/metadata/${encodeURIComponent(ratingKey)}?includeExtras=1&includeMarkers=1&includeChapters=1&includePeople=1`);
     return metadataList(payload).map(mapMetadata)[0] || null;
+  }
+
+  async previewThumbnail(item, timeMs) {
+    const partId = String(item.playback?.partId || '');
+    if (item.playback?.previewIndex !== 'sd' || !/^\d+$/.test(partId) || !Number.isFinite(timeMs)) return null;
+    const limit = Number(item.durationMs) > 0 ? item.durationMs - 1 : Number.MAX_SAFE_INTEGER;
+    const offset = Math.floor(Math.max(0, Math.min(timeMs, limit)) / 2000) * 2000;
+    const url = new URL(`library/parts/${partId}/indexes/sd/${offset}`, this.server + '/');
+    const response = await fetch(url, {
+      headers: plexHeaders(this.token, { Accept: 'image/*' }, this.clientIdentifier),
+      signal: AbortSignal.timeout(3500),
+      redirect: 'error',
+    });
+    const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!response.ok || !response.body || !['image/jpeg', 'image/png', 'image/webp'].includes(type)) {
+      await response.body?.cancel();
+      return { unavailable: response.status === 404 };
+    }
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > 512 * 1024) return null;
+      chunks.push(chunk);
+    }
+    return size ? { image: `data:${type};base64,${Buffer.concat(chunks).toString('base64')}` } : null;
+  }
+
+  async conversionDecision(url) {
+    const query = new URL(url).search;
+    const result = await this.request(`/video/:/transcode/universal/decision${query}`, { timeoutMs: 3000 });
+    const parts = metadataList(result).flatMap((item) => item.Media || []).flatMap((media) => media.Part || []);
+    const part = parts.find((entry) => entry.selected === true) || parts[0];
+    if (part?.decision === 'transcode' || part?.Stream?.some((stream) => stream.decision === 'transcode')) return 'transcode';
+    if (['copy', 'directstream'].includes(part?.decision)) return 'copy';
+    return null;
   }
 
   async children(ratingKey) {

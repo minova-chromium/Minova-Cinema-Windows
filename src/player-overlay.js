@@ -8,6 +8,10 @@ const notice = document.getElementById('notice');
 const trackMenu = document.getElementById('track-menu');
 const skipMarker = document.getElementById('skip-marker');
 const seek = document.getElementById('seek');
+const seekPreview = document.getElementById('seek-preview');
+const previewImage = seekPreview.querySelector('img');
+const previewTime = seekPreview.querySelector('.seek-preview-time');
+const previewStatus = seekPreview.querySelector('.seek-preview-status');
 const volume = document.getElementById('volume');
 const volumeValue = document.getElementById('volume-value');
 const time = document.getElementById('time');
@@ -28,6 +32,13 @@ let resizeFrame = null;
 let moveSession = null;
 let moveFrame = null;
 let volumeTimer = null;
+let panel = '';
+let conversionInfoRequested = false;
+let previewTimer;
+let previewBucket = null;
+let previewInFlight = false;
+let previewUnavailable = false;
+const previewCache = new Map();
 
 function clock(value) {
   const seconds = Math.max(0, Math.floor(Number(value) || 0));
@@ -85,7 +96,7 @@ function renderWindowMode(mode = {}) {
   back.title = miniPlayer ? 'Return to full player' : 'Close player';
   const maximize = button('window-maximize');
   if (maximize) maximize.setAttribute('aria-label', maximized ? 'Restore playback window' : 'Maximize playback window');
-  if (miniPlayer) trackMenu.hidden = true;
+  if (miniPlayer) closePanel();
   showControls(true);
 }
 
@@ -122,8 +133,11 @@ function focusDirectional(key) {
 function render(next) {
   state = { ...state, ...next };
   title.textContent = state.title || 'Minova Cinema';
-  transport.textContent = state.directPlay === false ? 'NOW PLAYING · PLEX OPTIMIZED' : 'NOW PLAYING · DIRECT PLAY';
-  qualityBadge.textContent = state.directPlay === false ? 'PLEX TRANSCODE' : 'DIRECT PLAY';
+  const playbackMode = state.directPlay !== false ? 'Direct Play'
+    : state.streamDecision === 'transcode' ? 'Plex Transcode'
+    : state.streamDecision === 'copy' ? 'Plex Direct Stream' : 'Plex conversion';
+  transport.textContent = `NOW PLAYING · ${playbackMode.toUpperCase()}`;
+  qualityBadge.textContent = playbackMode.toUpperCase();
   enhancementBadge.textContent = state.enhancementLabel || 'GPU Balanced';
   enhancementLabel.textContent = ({ off: 'Off', balanced: 'Balanced', high: 'ArtCNN High', ultra: 'ArtCNN Ultra' })[state.enhancement] || 'Balanced';
   shadowDetailLabel.textContent = ({ off: 'Shadows off', low: 'Shadows low', medium: 'Shadows medium', high: 'Shadows high' })[state.shadowDetail] || 'Shadows off';
@@ -147,10 +161,68 @@ function render(next) {
   const subtitle = (state.tracks || []).find((track) => track.type === 'sub' && String(track.id) === String(state.subtitleId));
   audioLabel.textContent = audio?.title || 'Audio';
   subtitleLabel.textContent = subtitle?.title || 'Subtitles off';
+  if (panel === 'info') {
+    renderPlaybackInfo(playbackMode, audio, subtitle);
+    if (state.directPlay === false && !conversionInfoRequested) {
+      conversionInfoRequested = true;
+      window.nativePlayer.info().catch(() => {});
+    }
+  }
   root.classList.toggle('loading', Boolean(state.loading));
   root.classList.toggle('error', Boolean(state.error));
   message.querySelector('strong').textContent = state.error || 'Preparing playback…';
   if (state.paused) showControls(true);
+}
+
+function closePanel(restore = false) {
+  const opener = { info: 'playback-info', audio: 'audio', subtitle: 'subtitles' }[panel];
+  panel = '';
+  trackMenu.hidden = true;
+  button('playback-info').setAttribute('aria-expanded', 'false');
+  if (restore && opener) button(opener)?.focus();
+}
+
+function renderPlaybackInfo(mode, audio, subtitle) {
+  const video = state.tracks?.find((track) => track.type === 'video' && track.selected);
+  const resolution = state.streamWidth && state.streamHeight ? `${state.streamWidth} × ${state.streamHeight}` : '';
+  const fps = state.frameRate > 0 ? `${Number(state.frameRate.toFixed(2))} fps` : '';
+  const facts = [
+    ['Playback', mode],
+    ['Video stream', [resolution, video?.codec?.toUpperCase(), state.videoSignal, fps].filter(Boolean).join(' · ') || 'Waiting for stream details'],
+    ['Audio track', [...new Set([audio?.title, audio?.language, audio?.codec?.toUpperCase(), audio?.channelLayout].filter(Boolean))].join(' · ') || 'Unavailable'],
+    ['Subtitles', subtitle?.title || 'Off'],
+    ['Decoder', state.hardwareDecoder && state.hardwareDecoder !== 'no' ? state.hardwareDecoder : (state.streamWidth ? 'Software' : 'Unavailable')],
+  ];
+  if (state.directPlay === false) {
+    if (state.transcodeQuality) facts.push(['Quality target', state.transcodeQuality]);
+    if (state.conversionReason) facts.push(['Reason', state.conversionReason]);
+  }
+  const list = trackMenu.querySelector('dl');
+  const signature = JSON.stringify(facts);
+  if (list.dataset.content === signature) return;
+  list.dataset.content = signature;
+  list.replaceChildren(...facts.map(([label, value]) => {
+    const row = document.createElement('div');
+    const term = document.createElement('dt');
+    const detail = document.createElement('dd');
+    term.textContent = label;
+    detail.textContent = value;
+    row.append(term, detail);
+    return row;
+  }));
+}
+
+function togglePlaybackInfo() {
+  if (miniPlayer) return;
+  if (panel === 'info') { closePanel(true); return; }
+  panel = 'info';
+  trackMenu.innerHTML = '<h3>Playback info</h3><dl class="playback-info"></dl><button type="button">Close</button>';
+  trackMenu.querySelector('button').addEventListener('click', () => { closePanel(true); showControls(); });
+  trackMenu.hidden = false;
+  button('playback-info').setAttribute('aria-expanded', 'true');
+  trackMenu.querySelector('button').focus();
+  render({});
+  showControls(true);
 }
 
 async function command(action, value) {
@@ -177,6 +249,8 @@ async function handoff() {
 }
 
 function showTracks(kind) {
+  closePanel();
+  panel = kind;
   const isAudio = kind === 'audio';
   const tracks = (state.tracks || []).filter((track) => track.type === (isAudio ? 'audio' : 'sub'));
   const current = isAudio ? state.audioId : state.subtitleId;
@@ -184,14 +258,14 @@ function showTracks(kind) {
   if (!isAudio) {
     const off = document.createElement('button');
     off.textContent = 'Off'; off.className = current == null || current === false ? 'selected' : '';
-    off.addEventListener('click', () => { trackMenu.hidden = true; command('subtitle', 'no'); });
+    off.addEventListener('click', () => { closePanel(true); command('subtitle', 'no'); showControls(); });
     trackMenu.appendChild(off);
   }
   for (const track of tracks) {
     const item = document.createElement('button');
     item.textContent = [track.title, track.language, track.codec].filter(Boolean).filter((value, index, values) => values.indexOf(value) === index).join(' · ');
     item.className = String(track.id) === String(current) ? 'selected' : '';
-    item.addEventListener('click', () => { trackMenu.hidden = true; command(isAudio ? 'audio' : 'subtitle', track.id); });
+    item.addEventListener('click', () => { closePanel(true); command(isAudio ? 'audio' : 'subtitle', track.id); showControls(); });
     trackMenu.appendChild(item);
   }
   if (!tracks.length) {
@@ -207,6 +281,7 @@ document.addEventListener('click', (event) => {
   const control = event.target.closest('[data-action]');
   if (event.target.closest('.player-header') && !control) return;
   if (!control) {
+    if (!trackMenu.hidden && !event.target.closest('#track-menu')) { closePanel(true); showControls(); return; }
     if (!event.target.closest('#track-menu, input, label')) command('toggle-pause');
     return;
   }
@@ -222,6 +297,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'mute') command('mute');
   else if (action === 'audio') showTracks('audio');
   else if (action === 'subtitles') showTracks('subtitle');
+  else if (action === 'playback-info') togglePlaybackInfo();
   else if (action === 'handoff') handoff();
   else if (action === 'resync') command('resync');
   else if (action === 'shadow-detail') {
@@ -245,6 +321,85 @@ document.addEventListener('click', (event) => {
 seek.addEventListener('pointerdown', () => { seeking = true; showControls(true); });
 seek.addEventListener('input', () => { time.textContent = `${clock(seek.value)} / ${clock(state.duration)}`; });
 seek.addEventListener('change', () => { seeking = false; command('seek-absolute', Number(seek.value)); });
+
+function placeSeekPreview(x) {
+  const footer = seekPreview.offsetParent?.getBoundingClientRect();
+  if (!footer) return;
+  const width = seekPreview.offsetWidth;
+  seekPreview.style.left = `${Math.max(4, Math.min(footer.width - width - 4, x - footer.left - width / 2))}px`;
+}
+
+function displayPreviewImage(source) {
+  previewImage.hidden = !source;
+  if (source) previewImage.src = source;
+  else previewImage.removeAttribute('src');
+}
+
+function showPreviewStatus(message) {
+  previewStatus.textContent = message;
+  previewStatus.hidden = !message;
+  placeSeekPreview(previewX);
+}
+
+async function loadSeekPreview() {
+  const bucket = previewBucket;
+  if (bucket == null || previewInFlight || previewUnavailable || previewCache.has(bucket)) return;
+  previewInFlight = true;
+  try {
+    const result = await window.nativePlayer.preview(bucket);
+    if (result?.unavailable) {
+      previewUnavailable = true;
+      if (previewBucket != null) showPreviewStatus('No Plex thumbnail');
+    }
+    if (result?.image) {
+      const { image } = result;
+      previewCache.set(bucket, image);
+      if (previewCache.size > 48) previewCache.delete(previewCache.keys().next().value);
+      if (bucket === previewBucket) {
+        displayPreviewImage(image);
+        showPreviewStatus('');
+      }
+    } else if (!result?.unavailable && bucket === previewBucket) {
+      showPreviewStatus('Preview unavailable');
+    }
+  } catch {
+    if (bucket === previewBucket) showPreviewStatus('Preview unavailable');
+  } finally {
+    previewInFlight = false;
+    if (previewBucket != null && previewBucket !== bucket) loadSeekPreview();
+  }
+}
+
+let previewX = 0;
+previewImage.addEventListener('load', () => placeSeekPreview(previewX));
+seek.addEventListener('pointermove', (event) => {
+  if (!state.duration) return;
+  const bounds = seek.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+  const seconds = state.duration * ratio;
+  const bucket = Math.floor(Math.min(seconds, Math.max(0, state.duration - .001)) / 2) * 2;
+  previewTime.textContent = clock(seconds);
+  seekPreview.hidden = false;
+  previewX = event.clientX;
+  if (bucket !== previewBucket) {
+    previewBucket = bucket;
+    const cached = previewCache.get(bucket);
+    displayPreviewImage(cached);
+    clearTimeout(previewTimer);
+    if (!cached && (!state.canPreview || previewUnavailable)) showPreviewStatus('No Plex thumbnail');
+    else showPreviewStatus('');
+    if (!cached && state.canPreview && !previewUnavailable) previewTimer = setTimeout(loadSeekPreview, 100);
+  }
+  placeSeekPreview(previewX);
+});
+for (const name of ['pointerleave', 'pointercancel']) {
+  seek.addEventListener(name, () => {
+    if (name === 'pointercancel') seeking = false;
+    seekPreview.hidden = true;
+    previewBucket = null;
+    clearTimeout(previewTimer);
+  });
+}
 volume.addEventListener('click', (event) => event.stopPropagation());
 volume.addEventListener('pointerdown', (event) => { event.stopPropagation(); showControls(true); });
 volume.addEventListener('input', (event) => {
@@ -315,6 +470,8 @@ for (const eventName of ['pointerup', 'pointercancel']) {
 }
 
 document.addEventListener('keydown', (event) => {
+  if (!trackMenu.hidden && event.key === 'Escape') { event.preventDefault(); closePanel(true); showControls(); return; }
+  if (!trackMenu.hidden && ['Enter', ' '].includes(event.key) && trackMenu.contains(document.activeElement)) return;
   if (event.target.matches('input[type="range"]') && !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
   if (event.key === 'Escape' || event.key === 'Backspace') {
     event.preventDefault();
@@ -328,6 +485,7 @@ document.addEventListener('keydown', (event) => {
   else if (event.key === 'ArrowUp') { event.preventDefault(); command('volume', Math.min(250, state.volume + 5)); }
   else if (event.key === 'ArrowDown') { event.preventDefault(); command('volume', Math.max(0, state.volume - 5)); }
   else if (event.key.toLowerCase() === 'm') command('mute');
+  else if (event.key.toLowerCase() === 'i') { event.preventDefault(); togglePlaybackInfo(); }
   else if (event.key.toLowerCase() === 'h') { event.preventDefault(); handoff(); }
   else if (event.key.toLowerCase() === 'p') { event.preventDefault(); window.nativePlayer.miniPlayer(!miniPlayer).then((enabled) => renderWindowMode({ miniPlayer: enabled, miniPlayerPinned: enabled })); }
   else if (event.key.toLowerCase() === 'f' || event.key === 'F11') { event.preventDefault(); window.nativePlayer.fullscreen(); }

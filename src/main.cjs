@@ -665,7 +665,27 @@ function registerIpc() {
     writeStored({ ...stored, clientIdentifier: stored.clientIdentifier || getClientIdentifier() });
     return true;
   });
-  ipcMain.handle('catalog:load', () => demoMode ? demoCatalog() : withClientFallback((client) => client.loadCatalog()));
+  const hiddenTitles = (stored) => stored.hiddenContinueWatching?.[stored.server || 'demo'] || [];
+  ipcMain.handle('catalog:load', async () => {
+    const catalog = demoMode ? demoCatalog() : await withClientFallback((client) => client.loadCatalog());
+    return { ...catalog, hiddenContinueWatching: hiddenTitles(readStored()) };
+  });
+  ipcMain.handle('media:hide-continue-watching', (event, { key, hidden }) => {
+    if (event.sender !== mainWindow?.webContents || typeof key !== 'string' || !/^[\w-]{1,80}$/.test(key) || typeof hidden !== 'boolean') return false;
+    const stored = readStored();
+    const previous = hiddenTitles(stored).filter((entry) => entry !== key);
+    const keys = hidden ? [...previous, key].slice(-250) : previous;
+    writeStored({ ...stored, hiddenContinueWatching: { ...stored.hiddenContinueWatching, [stored.server || 'demo']: keys } });
+    return true;
+  });
+  ipcMain.handle('media:restore-continue-watching', (event) => {
+    if (event.sender !== mainWindow?.webContents) return false;
+    const stored = readStored();
+    const hidden = { ...stored.hiddenContinueWatching };
+    delete hidden[stored.server || 'demo'];
+    writeStored({ ...stored, hiddenContinueWatching: hidden });
+    return true;
+  });
   ipcMain.handle('media:details', (_event, key) => demoMode ? demoDetails(key) : withClientFallback((client) => client.details(key)));
   ipcMain.handle('media:children', (_event, key) => demoMode ? demoChildren(key) : withClientFallback((client) => client.children(key)));
   ipcMain.handle('media:collection', (_event, key) => demoMode ? demoCatalog().movies : withClientFallback((client) => client.collection(key)));
@@ -679,7 +699,19 @@ function registerIpc() {
     if (!item?.playback?.directPath) throw new Error('Plex did not provide a playable media part.');
     return { item, directUrl: proxyUrl(item.playback.directPath), hlsUrl: proxyUrl(client.transcodePath(key, quality === 'original' ? '1080' : quality)) };
   });
-  ipcMain.handle('native-player:start', async (_event, { key, quality }) => startNativePlayback(key, quality));
+  ipcMain.handle('native-player:start', async (_event, { key, quality, restart }) => startNativePlayback(key, quality, restart === true));
+  ipcMain.handle('native-player:preview', async (event, seconds) => {
+    const player = nativePlayer;
+    if (event.sender !== playerOverlay?.webContents || !player || !Number.isFinite(seconds)) return null;
+    const image = await player.client.previewThumbnail?.(player.item, seconds * 1000).catch(() => null);
+    return player === nativePlayer ? image || null : null;
+  });
+  ipcMain.handle('native-player:info', async (event) => {
+    const player = nativePlayer;
+    if (event.sender !== playerOverlay?.webContents || !player) return null;
+    await player.playbackInfo();
+    return player === nativePlayer ? player.snapshot() : null;
+  });
   ipcMain.handle('native-player:command', async (_event, { action, value }) => {
     if (!nativePlayer) throw new Error('The native player is not active.');
     const player = nativePlayer;
@@ -906,18 +938,20 @@ function createPlayerOverlay() {
   return playerOverlay;
 }
 
-async function startNativePlayback(key, quality = 'original') {
+async function startNativePlayback(key, quality = 'original', restart = false) {
   if (demoMode) throw new Error('Playback is disabled in visual demo mode.');
   await closeNativePlayback(false);
-  const { client, item } = await withClientFallback(async (candidate) => ({
+  const { client, item: metadata } = await withClientFallback(async (candidate) => ({
     client: candidate,
     item: await candidate.details(key),
   }));
+  const item = restart && metadata ? { ...metadata, viewOffsetMs: 0, progress: 0 } : metadata;
   if (!item?.playback?.directPath) throw new Error('Plex did not provide a playable media part.');
   const stored = readStored();
   const direct = mediaUrl(client.server, item.playback.directPath);
   const transcode = mediaUrl(client.server, client.transcodePath(key, quality === 'original' ? '1080' : quality));
   const preferDirect = quality === 'original';
+  const trackKey = JSON.stringify([stored.server, playbackPreferenceKey(item)]);
   nativePlayer = new NativeMpvPlayer({
     window: mainWindow,
     client,
@@ -925,6 +959,8 @@ async function startNativePlayback(key, quality = 'original') {
     directUrl: preferDirect ? direct : transcode,
     hlsUrl: preferDirect ? transcode : null,
     directPlay: preferDirect,
+    transcodeQuality: ({ '4k': '4K', '720': '720p', '480': '480p' })[quality] || '1080p',
+    trackPreferences: stored.trackPreferencesByShow?.[trackKey],
     enhancement: stored.enhancement || 'balanced',
     shadowDetail: stored.shadowDetailByMedia?.[playbackPreferenceKey(item)] || 'off',
     volume: Number.isFinite(stored.volume) ? stored.volume : 100,
@@ -934,6 +970,14 @@ async function startNativePlayback(key, quality = 'original') {
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('native-player:state', state);
   };
   nativePlayer.on('state', sendState);
+  nativePlayer.on('track-preference', (type, preference) => {
+    const latest = readStored();
+    const preferences = { ...latest.trackPreferencesByShow };
+    const current = preferences[trackKey];
+    delete preferences[trackKey];
+    preferences[trackKey] = { ...current, [type]: preference };
+    writeStored({ ...latest, trackPreferencesByShow: Object.fromEntries(Object.entries(preferences).slice(-250)) });
+  });
   nativePlayer.on('notice', (message) => {
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('native-player:notice', message);
   });
@@ -1115,6 +1159,7 @@ function createWindow() {
 async function runNativePlayerQa() {
   const reportPath = path.resolve(nativeQaReportArgument.slice('--native-qa-report='.length));
   const mediaPath = path.resolve(nativeQaMediaArgument.slice('--native-qa-media='.length));
+  const previewRequests = [];
   let report;
   try {
     await mainWindow.webContents.executeJavaScript("document.body.innerHTML = '<div style=\"position:fixed;inset:0;background:#ff00ff\"></div>'");
@@ -1122,10 +1167,17 @@ async function runNativePlayerQa() {
       token: '',
       timeline: async () => true,
       setWatched: async () => true,
+      previewThumbnail: async (_item, timeMs) => {
+        if (timeMs <= 0) return null;
+        previewRequests.push(timeMs);
+        if (timeMs > nativePlayer.snapshot().duration * 750) return { unavailable: true };
+        const fixture = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'minova-symbol-color.png'));
+        return { image: fixture.resize({ width: 96 }).toDataURL() };
+      },
     };
     const item = {
       ratingKey: 'native-qa', title: 'Native libmpv QA', kind: 'movie',
-      durationMs: 0, viewOffsetMs: 0, technical: {}, playback: { directPath: mediaPath },
+      durationMs: 0, viewOffsetMs: 0, technical: {}, playback: { directPath: mediaPath, previewIndex: 'sd' },
     };
     nativePlayer = new NativeMpvPlayer({
       window: mainWindow, client, item, directUrl: new URL(`file:///${mediaPath.replace(/\\/g, '/')}`).toString(),
@@ -1144,6 +1196,41 @@ async function runNativePlayerQa() {
     await ready;
     await nativePlayer.execute('seek-absolute', 5);
     await new Promise((resolve) => setTimeout(resolve, 700));
+    syncPlayerOverlay();
+    const playbackInfoShowsStream = await overlay.webContents.executeJavaScript(`(() => {
+      document.querySelector('[data-action="playback-info"]').click();
+      const info = document.querySelector('.playback-info')?.textContent || '';
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return info.includes('Direct Play') && /\\d+ × \\d+/.test(info) && document.getElementById('track-menu').hidden;
+    })()`);
+    await overlay.webContents.executeJavaScript(`(() => {
+      const seek = document.getElementById('seek');
+      const bounds = seek.getBoundingClientRect();
+      seek.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: bounds.left + bounds.width / 2 }));
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const seekPreviewImageResult = await overlay.webContents.executeJavaScript(`(() => {
+      const image = document.querySelector('#seek-preview img');
+      const status = document.querySelector('.seek-preview-status').textContent;
+      const visible = !image.hidden && image.complete && image.naturalWidth > 0;
+      document.getElementById('seek').dispatchEvent(new PointerEvent('pointerleave'));
+      return { passed: visible && document.getElementById('seek-preview').hidden, status, duration: state.duration, canPreview: state.canPreview, width: seek.offsetWidth, label: previewTime.textContent };
+    })()`);
+    const seekPreviewShowsImage = seekPreviewImageResult.passed;
+    await overlay.webContents.executeJavaScript(`(() => {
+      showControls(true);
+      const seek = document.getElementById('seek');
+      const bounds = seek.getBoundingClientRect();
+      seek.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: bounds.left + bounds.width * .9 }));
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const seekPreviewMissingResult = await overlay.webContents.executeJavaScript(`(() => {
+      const status = document.querySelector('#seek-preview .seek-preview-status');
+      const visible = !status.hidden && status.textContent === 'No Plex thumbnail';
+      document.getElementById('seek').dispatchEvent(new PointerEvent('pointerleave'));
+      return { passed: visible, status: status.textContent, label: previewTime.textContent };
+    })()`);
+    const seekPreviewExplainsMissingImage = seekPreviewMissingResult.passed;
     const windowSources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1600, height: 900 } });
     const separateVideoWindow = windowSources.some((source) =>
       source.name === 'Minova Cinema Native Video' || source.name === 'Minova Cinema Embedded Video');
@@ -1256,9 +1343,13 @@ async function runNativePlayerQa() {
     const miniPlayerRestores = miniDisabled && !mainWindow.isAlwaysOnTop()
       && JSON.stringify(restoredBounds) === JSON.stringify(normalBounds);
     report = {
-      passed: state.ready && state.videoSurfaceReady && !separateVideoWindow && videoLumaRange > 18 && magentaRatio < 0.2 && state.paused && Math.abs(state.volume - 63) < 1 && volumeSliderKeepsPlaying && state.enhancement === 'high' && state.enhancementActive && normalPlayerResizes && normalPlayerMoves && normalPlayerOverlayMatches && miniPlayerWindow && miniPlayerUnpins && miniPlayerRepins && miniPlayerResizes && miniPlayerMoves && miniOverlayMatches && miniPlayerRestores,
+      passed: playbackInfoShowsStream && seekPreviewShowsImage && seekPreviewExplainsMissingImage && state.ready && state.videoSurfaceReady && !separateVideoWindow && videoLumaRange > 18 && magentaRatio < 0.2 && state.paused && Math.abs(state.volume - 63) < 1 && volumeSliderKeepsPlaying && state.enhancement === 'high' && state.enhancementActive && normalPlayerResizes && normalPlayerMoves && normalPlayerOverlayMatches && miniPlayerWindow && miniPlayerUnpins && miniPlayerRepins && miniPlayerResizes && miniPlayerMoves && miniOverlayMatches && miniPlayerRestores,
       state,
       checks: {
+        playbackInfoShowsStream,
+        seekPreviewShowsImage,
+        seekPreviewExplainsMissingImage,
+        seekPreviewDetails: { images: seekPreviewImageResult, missing: seekPreviewMissingResult, requests: previewRequests },
         embeddedNativeProcess: Boolean(nativePlayer.process && !nativePlayer.process.killed),
         nativeVideoSurface: state.videoSurfaceReady,
         noSeparateVideoWindow: !separateVideoWindow,

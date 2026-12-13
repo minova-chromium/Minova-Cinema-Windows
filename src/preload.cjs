@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('minova', {
   loadCatalog: () => ipcRenderer.invoke('catalog:load'),
   details: (key) => ipcRenderer.invoke('media:details', key),
   children: (key) => ipcRenderer.invoke('media:children', key),
+  hideContinueWatching: (key, hidden) => ipcRenderer.invoke('media:hide-continue-watching', { key, hidden }),
+  restoreContinueWatching: () => ipcRenderer.invoke('media:restore-continue-watching'),
   collection: (key) => ipcRenderer.invoke('media:collection', key),
   person: (credit) => ipcRenderer.invoke('media:person', credit),
   setWatched: (key, watched) => ipcRenderer.invoke('media:set-watched', { key, watched }),
@@ -23,7 +25,7 @@ contextBridge.exposeInMainWorld('minova', {
   timeline: (item, state, timeMs) => ipcRenderer.invoke('media:timeline', { item, state, timeMs }),
   playback: (key, quality) => ipcRenderer.invoke('playback:resolve', { key, quality }),
   nativePlayer: {
-    start: (key, quality) => ipcRenderer.invoke('native-player:start', { key, quality }),
+    start: (key, quality, restart) => ipcRenderer.invoke('native-player:start', { key, quality, restart }),
     stop: () => ipcRenderer.invoke('native-player:close'),
     onClosed: (callback) => ipcRenderer.on('native-player:closed', (_event, payload) => callback(payload || { reason: 'closed' })),
     onHandoffCompleted: (callback) => ipcRenderer.on('native-player:handoff-complete', (_event, payload) => callback(payload)),

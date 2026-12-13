@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('nativePlayer', {
   command: (action, value) => ipcRenderer.invoke('native-player:command', { action, value }),
+  preview: (seconds) => ipcRenderer.invoke('native-player:preview', seconds),
+  info: () => ipcRenderer.invoke('native-player:info'),
   handoff: () => ipcRenderer.invoke('native-player:handoff'),
   close: () => ipcRenderer.invoke('native-player:close'),
   fullscreen: () => ipcRenderer.invoke('window:fullscreen'),

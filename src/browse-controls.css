@@ -1,0 +1,24 @@
+.continue-watching-menu {
+  position: fixed;
+  z-index: 2100;
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--raised);
+  border-radius: 12px;
+  background: #101923;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, .54);
+}
+.continue-watching-menu button {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--white);
+  background: transparent;
+  text-align: left;
+}
+.continue-watching-menu button:hover,
+.continue-watching-menu button:focus-visible { background: #203141; outline: 1px solid var(--cyan); }
+#toast.show:has(.continue-watching-undo) { pointer-events: auto; }
+.continue-watching-undo { margin-inline-start: 8px; padding: 4px 8px; color: var(--cyan); background: transparent; text-decoration: underline; }

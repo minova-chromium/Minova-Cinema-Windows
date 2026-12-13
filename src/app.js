@@ -82,11 +82,11 @@ function timeLeft(item) {
   return remaining ? `${formatTime(remaining)} left` : item.secondaryTitle || metadata(item);
 }
 
-function showToast(message) {
+function showToast(message, duration = 2600) {
   toastNode.textContent = message;
   toastNode.classList.add('show');
   clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toastNode.classList.remove('show'), 2600);
+  showToast.timer = setTimeout(() => toastNode.classList.remove('show'), duration);
 }
 
 function errorMessage(error) {
@@ -221,7 +221,7 @@ function heroMarkup(item, index = 0, count = 0) {
 function shelf(title, items, landscape = false) {
   if (!items?.length) return '';
   const visibleItems = items.slice(0, 80);
-  return `<section class="section"><div class="section-heading"><div class="section-heading-copy"><h2 class="section-title">${esc(title)}</h2><span>${visibleItems.length} ${visibleItems.length === 1 ? 'title' : 'titles'}</span></div><div class="section-controls" aria-label="${esc(title)} shelf controls">
+  return `<section class="section"${title === 'Continue Watching' ? ' data-continue-watching' : ''}><div class="section-heading"><div class="section-heading-copy"><h2 class="section-title">${esc(title)}</h2><span>${visibleItems.length} ${visibleItems.length === 1 ? 'title' : 'titles'}</span></div><div class="section-controls" aria-label="${esc(title)} shelf controls">
     <button class="rail-arrow rail-arrow-left is-hidden" type="button" data-action="rail-scroll" data-direction="-1" tabindex="-1" aria-label="Scroll ${esc(title)} left">‹</button>
     <button class="rail-arrow rail-arrow-right" type="button" data-action="rail-scroll" data-direction="1" tabindex="-1" aria-label="Scroll ${esc(title)} right">›</button>
   </div></div><div class="rail-shell"><div class="rail">${visibleItems.map((item) => card(item, { landscape })).join('')}</div></div></section>`;
@@ -359,7 +359,7 @@ function homeShelves() {
   const hiddenGemItems = allocate(hiddenPriority);
   const recentlyAddedItems = allocate(recentlyAdded);
   return [
-    shelf('Continue Watching', continueWatching, true),
+    shelf('Continue Watching', visibleContinueWatching(state.catalog, continueWatching), true),
     shelf('New Releases', newReleaseItems),
     ...personalRows.map((row) => shelf(row.title, row.items)),
     shelf('Top Picks for You', personalizedTopPicks),
@@ -517,7 +517,7 @@ function settingsPage() {
       <section class="settings-card connection-card"><div class="settings-card-head"><span class="settings-icon">●</span><div><span class="settings-kicker">Plex</span><h2>Media Server</h2></div></div>
         <div class="connection-details"><span>Connection</span><strong>${connectionLabel}</strong><span>Server</span><strong class="server-value">${esc(serverLabel)}</strong><span>Internet outage</span><strong>${esc(outageLabel)}</strong></div>
         <div class="secure-note"><span>✓</span><div><strong>${state.config.offlineLanReady ? 'Local playback ready' : 'Remembered securely'}</strong><small>${state.config.offlineLanReady ? 'Minova will switch to the saved LAN address automatically when internet access is unavailable.' : 'Your token is encrypted by Windows and restored automatically.'}</small></div></div>
-        <div class="settings-actions"><button class="secondary settings-button" data-action="sync">Sync Plex now</button>${state.config.demoMode ? '' : '<button class="danger settings-button" data-action="disconnect">Disconnect</button>'}</div>
+        <div class="settings-actions"><button class="secondary settings-button" data-action="sync">Sync Plex now</button>${state.catalog?.hiddenContinueWatching?.length ? '<button class="secondary settings-button" data-action="restore-continue-watching">Restore hidden Continue Watching titles</button>' : ''}${state.config.demoMode ? '' : '<button class="danger settings-button" data-action="disconnect">Disconnect</button>'}</div>
       </section>
       <section class="settings-card storage-card"><div class="settings-card-head"><span class="settings-icon">▣</span><div><span class="settings-kicker">Offline</span><h2>Artwork storage</h2></div></div>
         <p>Save posters, backdrops, and cast photos as you browse. Cached artwork remains available when Plex is reachable only through your local network.</p>
@@ -634,7 +634,11 @@ function playerPage(payload) {
   </div>`;
 }
 
+const browsePosition = createBrowsePosition(appRoot, state);
+
 function render() {
+  browsePosition.capture();
+  continueWatchingMenu.close();
   clearTimeout(nextUpTimer);
   if (!state.config) { appRoot.innerHTML = loading('Starting Minova Cinema…'); refreshUpdateDialog(); return; }
   if (!state.config.connected && !state.config.demoMode) { appRoot.innerHTML = onboarding(); bindPage(); refreshUpdateDialog(); return; }
@@ -647,6 +651,7 @@ function render() {
   else if (state.route.type === 'next-up') appRoot.innerHTML = nextUpPage(state.route);
   else appRoot.innerHTML = browsePage();
   bindPage();
+  browsePosition.restore();
   refreshUpdateDialog();
   if (state.route.type === 'next-up' && state.route.autoplay) {
     nextUpTimer = setTimeout(() => {
@@ -675,7 +680,7 @@ function bindPage() {
     const key = node.dataset.key;
     const item = [...state.catalog.movies, ...state.catalog.shows, ...state.catalog.continueWatching].find((entry) => entry.ratingKey === key);
     if (state.tab === 'home' && item) updateHero(item);
-    node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    if (!browsePosition.isRestoringFocus()) node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
   }));
   document.querySelectorAll('.section').forEach((section) => {
     const rail = section.querySelector('.rail');
@@ -1010,7 +1015,7 @@ async function loadCatalog() {
   try {
     state.catalog = await window.minova.loadCatalog();
     state.catalogSyncedAt = Date.now();
-    state.hero = state.catalog.continueWatching[0] || state.catalog.movies[0] || state.catalog.shows[0] || null;
+    state.hero = visibleContinueWatching(state.catalog)[0] || state.catalog.movies[0] || state.catalog.shows[0] || null;
     state.loading = false; state.error = null; state.route = { type: 'browse' };
     if (['movies', 'grid-click'].includes(state.config.captureView)) state.tab = 'movies';
     else if (state.config.captureView === 'collections') state.tab = 'collections';
@@ -1034,7 +1039,7 @@ async function syncCatalog(button = null, { silent = false } = {}) {
   try {
     const catalog = await window.minova.loadCatalog();
     state.catalog = catalog;
-    state.hero = catalog.continueWatching[0] || catalog.movies[0] || catalog.shows[0] || null;
+    state.hero = visibleContinueWatching(catalog)[0] || catalog.movies[0] || catalog.shows[0] || null;
     state.catalogSyncedAt = Date.now();
     if (!silent) showToast('Plex library synced.');
     return true;
@@ -1084,12 +1089,18 @@ async function resolveSeriesPlayback(show, seasons) {
 
 async function openDetails(key) {
   pushRoute({ type: 'detail', item: findItem(key) || { ratingKey: key, title: 'Loading…' }, children: [] });
+  const pendingRoute = state.route;
   try {
     const item = await window.minova.details(key);
     const children = item?.kind === 'show' || item?.kind === 'season' ? await window.minova.children(key) : [];
     const seriesPlayback = item?.kind === 'show' ? await resolveSeriesPlayback(item, children) : null;
-    state.route = { type: 'detail', item: item || findItem(key), children, seriesPlayback }; render();
-  } catch (error) { showToast(errorMessage(error)); goBack(); }
+    if (state.route !== pendingRoute) return;
+    state.route = { type: 'detail', item: item || findItem(key) || pendingRoute.item, children, seriesPlayback }; render();
+  } catch (error) {
+    if (state.route !== pendingRoute) return;
+    showToast(errorMessage(error));
+    goBack();
+  }
 }
 
 async function openCollection(key) {
@@ -1100,13 +1111,13 @@ async function openCollection(key) {
   } catch (error) { showToast(errorMessage(error)); }
 }
 
-async function play(key, { replace = false } = {}) {
+async function play(key, { replace = false, restart = false } = {}) {
   const previousRoute = state.route;
   if (!replace) state.routeStack.push(previousRoute);
   state.route = { type: 'player', payload: null };
   render();
   try {
-    const payload = await window.minova.nativePlayer.start(key, state.config.quality || 'original');
+    const payload = await window.minova.nativePlayer.start(key, state.config.quality || 'original', restart);
     state.route = { type: 'player', payload };
     render();
   } catch (error) {
@@ -1131,6 +1142,11 @@ async function openPerson(credit) {
 function stopPlayback() {
   if (state.route.type === 'player') window.minova.nativePlayer.stop().catch(() => {});
 }
+
+const continueWatchingMenu = bindContinueWatchingMenu({
+  root: appRoot, state, findItem, render, open: openDetails,
+  play: (key) => play(key, { restart: true }), notify: showToast, toast: toastNode,
+});
 
 document.addEventListener('click', async (event) => {
   const target = event.target.closest('[data-action]');
@@ -1170,6 +1186,7 @@ document.addEventListener('click', async (event) => {
   else if (action === 'rail-scroll') scrollRail(target);
   else if (action === 'alpha-jump') jumpToLetter(target.dataset.letter);
   else if (action === 'sync') await syncCatalog(target);
+  else if (action === 'restore-continue-watching') await restoreHiddenTitles(state, render, showToast);
   else if (action === 'check-update') {
     try {
       state.update = await window.minova.updates.check();
@@ -1557,6 +1574,7 @@ window.__runMinovaQa = async function runMinovaQa() {
   document.querySelector('[data-action="layout"]')?.click(); await wait(120);
   check('Separated preference renders labeled letter sections', state.layout === 'grid' && Boolean(document.querySelector('.alpha-group')), document.querySelector('.alpha-group')?.dataset?.alphaGroup || 'missing');
 
+  if (state.config.demoMode) await checkBrowseControls({ root: appRoot, state, check, wait });
   const failed = results.filter((result) => !result.passed);
   return { passed: failed.length === 0, total: results.length, failed: failed.length, results };
 };

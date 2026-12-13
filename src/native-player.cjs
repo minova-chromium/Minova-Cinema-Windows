@@ -5,11 +5,16 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { matchRememberedTrack, trackSignature, videoSignal } = require('./playback-tracks.cjs');
 
 const ENHANCEMENT_MODES = ['off', 'balanced', 'high', 'ultra'];
 const SHADOW_DETAIL_MODES = ['off', 'low', 'medium', 'high'];
 const PROGRESS_UPDATE_INTERVAL_MS = 200;
 const MAX_VOLUME = 250;
+const PLAYER_PROPERTIES = [
+  'time-pos', 'duration', 'pause', 'volume', 'mute', 'aid', 'sid', 'track-list',
+  'video-params', 'vo-configured', 'current-vo', 'hwdec-current', 'container-fps',
+];
 
 function clampVolume(value, fallback = 100) {
   const number = Number(value);
@@ -47,19 +52,30 @@ function safeTrack(track, index) {
     title: track.title || track.lang || `${track.type === 'audio' ? 'Audio' : track.type === 'sub' ? 'Subtitle' : 'Video'} ${index + 1}`,
     language: track.lang || '',
     codec: track.codec || '',
+    name: track.title || '',
+    forced: Boolean(track.forced),
+    hearingImpaired: Boolean(track['hearing-impaired']),
+    visualImpaired: Boolean(track['visual-impaired']),
+    channelCount: Number(track['demux-channel-count'] || track['audio-channels']) || 0,
+    channelLayout: track['demux-channels'] || '',
+    dolbyVisionProfile: Number(track['dolby-vision-profile']) || 0,
     selected: Boolean(track.selected),
     external: Boolean(track.external),
   };
 }
 
 class NativeMpvPlayer extends EventEmitter {
-  constructor({ window, client, item, directUrl, hlsUrl, directPlay = true, enhancement = 'balanced', shadowDetail = 'off', volume = 100 }) {
+  constructor({ window, client, item, directUrl, hlsUrl, directPlay = true, transcodeQuality = '', trackPreferences = {}, enhancement = 'balanced', shadowDetail = 'off', volume = 100 }) {
     super();
     this.window = window;
     this.client = client;
     this.item = item;
     this.directUrl = directUrl;
     this.hlsUrl = hlsUrl;
+    this.trackPreferences = { ...trackPreferences };
+    this.videoParams = null;
+    this.fallbackPosition = null;
+    this.lastReadyPosition = null;
     this.enhancement = ENHANCEMENT_MODES.includes(enhancement) ? enhancement : 'balanced';
     this.shadowDetail = SHADOW_DETAIL_MODES.includes(shadowDetail) ? shadowDetail : 'off';
     this.shadowDetailKey = playbackPreferenceKey(item);
@@ -101,6 +117,9 @@ class NativeMpvPlayer extends EventEmitter {
       shadowDetail: this.shadowDetail,
       shadowDetailScope: item.kind === 'episode' && item.grandparentRatingKey ? 'show' : 'title',
       directPlay: Boolean(directPlay),
+      transcodeQuality,
+      conversionReason: directPlay ? '' : 'A playback quality limit is selected in Settings.',
+      canPreview: Boolean(item.playback?.previewIndex),
       markers: Array.isArray(item.markers) ? item.markers.map((marker) => ({ ...marker })) : [],
       error: null,
     };
@@ -123,10 +142,17 @@ class NativeMpvPlayer extends EventEmitter {
     await this.command(['set_property', 'volume', this.volume]);
     await this.observe();
     await this.applyEnhancement(this.enhancement);
-    await this.command(['loadfile', this.directUrl, 'replace']);
+    await this.loadMedia(this.directUrl);
     this.timelineTimer = setInterval(() => this.reportTimeline().catch(() => {}), 10000);
     this.emitState();
     return this.snapshot();
+  }
+
+  async loadMedia(url) {
+    if (this.trackPreferences.audio || this.trackPreferences.sub) {
+      await this.command(['set_property', 'pause', true]);
+    }
+    await this.command(['loadfile', url, 'replace']);
   }
 
   startWindowBridge(pipeName, shaderCache) {
@@ -242,7 +268,10 @@ class NativeMpvPlayer extends EventEmitter {
   }
 
   propertyChanged(name, value, { emit = true } = {}) {
-    if (name === 'time-pos') this.state.position = Number(value) || 0;
+    if (name === 'time-pos' && Number.isFinite(value)) {
+      this.state.position = value;
+      if (this.state.ready && !this.state.loading) this.lastReadyPosition = value;
+    }
     else if (name === 'duration') this.state.duration = Number(value) || this.state.duration;
     else if (name === 'pause') this.state.paused = Boolean(value);
     else if (name === 'volume') this.state.volume = Number(value) || 0;
@@ -253,9 +282,11 @@ class NativeMpvPlayer extends EventEmitter {
     else if (name === 'vo-configured') this.state.videoOutputConfigured = Boolean(value);
     else if (name === 'current-vo') this.state.videoOutput = value || '';
     else if (name === 'hwdec-current') this.state.hardwareDecoder = value || '';
-    else if (name === 'video-params' && value) {
-      this.state.sourceWidth = Number(value.w || value.dw) || this.state.sourceWidth;
-      this.state.sourceHeight = Number(value.h || value.dh) || this.state.sourceHeight;
+    else if (name === 'container-fps') this.state.frameRate = Number(value) || 0;
+    else if (name === 'video-params') {
+      this.videoParams = value || null;
+      this.state.sourceWidth = Number(value?.w || value?.dw) || 0;
+      this.state.sourceHeight = Number(value?.h || value?.dh) || 0;
       this.refreshEnhancementLabel();
     }
     if (!emit) return;
@@ -264,13 +295,15 @@ class NativeMpvPlayer extends EventEmitter {
   }
 
   async fileLoaded() {
+    await this.restoreTrackPreferences();
+    if (this.closed) return;
     this.state.ready = true;
     this.state.loading = false;
     this.state.error = null;
-    if (!this.resumeApplied && this.item.viewOffsetMs > 0) {
-      this.resumeApplied = true;
-      await this.command(['seek', this.item.viewOffsetMs / 1000, 'absolute+exact']);
-    }
+    const position = this.fallbackPosition ?? (this.resumeApplied ? 0 : this.item.viewOffsetMs / 1000);
+    this.fallbackPosition = null;
+    this.resumeApplied = true;
+    if (position > 0) await this.command(['seek', position, 'absolute+exact']);
     await this.command(['set_property', 'pause', false]);
     this.syncVideoBounds(this.window.getContentBounds(), true);
     await this.refreshProperties();
@@ -282,11 +315,25 @@ class NativeMpvPlayer extends EventEmitter {
     if (this.closed) return;
     if (message.reason === 'error' && !this.fallbackUsed && this.hlsUrl) {
       this.fallbackUsed = true;
+      this.fallbackPosition = this.lastReadyPosition ?? ((this.item.viewOffsetMs || 0) / 1000);
       this.state.directPlay = false;
+      this.state.ready = false;
       this.state.loading = true;
       this.state.error = null;
+      const causes = {
+        'loading failed': 'The original stream could not be opened.',
+        'unrecognized file format': 'The original container format was not recognized.',
+        'no audio or video data played': 'The original stream produced no playable audio or video.',
+      };
+      this.state.conversionReason = ['Direct Play failed.', causes[message.file_error], 'Minova switched to Plex conversion.'].filter(Boolean).join(' ');
+      this.state.tracks = [];
+      this.state.audioId = null;
+      this.state.subtitleId = null;
+      this.state.frameRate = 0;
+      this.state.hardwareDecoder = '';
+      this.propertyChanged('video-params', null);
       this.emit('notice', 'Direct Play unavailable — Plex conversion started.');
-      await this.command(['loadfile', this.hlsUrl, 'replace']);
+      await this.loadMedia(this.hlsUrl);
       return;
     }
     if (message.reason === 'eof') {
@@ -305,13 +352,11 @@ class NativeMpvPlayer extends EventEmitter {
   }
 
   observe() {
-    const names = ['time-pos', 'duration', 'pause', 'volume', 'mute', 'aid', 'sid', 'track-list', 'video-params', 'vo-configured', 'current-vo', 'hwdec-current'];
-    return Promise.all(names.map((name, index) => this.command(['observe_property', index + 1, name])));
+    return Promise.all(PLAYER_PROPERTIES.map((name, index) => this.command(['observe_property', index + 1, name])));
   }
 
   async refreshProperties() {
-    const names = ['time-pos', 'duration', 'pause', 'volume', 'mute', 'aid', 'sid', 'track-list', 'video-params', 'vo-configured', 'current-vo', 'hwdec-current'];
-    const values = await Promise.all(names.map(async (name) => {
+    const values = await Promise.all(PLAYER_PROPERTIES.map(async (name) => {
       try { return [name, await this.command(['get_property', name])]; }
       catch { return null; }
     }));
@@ -319,6 +364,45 @@ class NativeMpvPlayer extends EventEmitter {
       if (entry) this.propertyChanged(entry[0], entry[1], { emit: false });
     }
     this.emitState();
+  }
+
+  async restoreTrackPreferences() {
+    const { audio, sub } = this.trackPreferences;
+    if (!audio && !sub) return;
+    const rawTracks = await this.command(['get_property', 'track-list']).catch(() => []);
+    const tracks = Array.isArray(rawTracks) ? rawTracks.map(safeTrack) : [];
+    for (const [type, property, preference] of [['audio', 'aid', audio], ['sub', 'sid', sub]]) {
+      const match = matchRememberedTrack(tracks, type, preference);
+      if (match || preference?.off) {
+        await this.command(['set_property', property, match?.id ?? 'no']).catch(() => {});
+      }
+    }
+  }
+
+  async selectTrack(type, value) {
+    const off = type === 'sub' && (value == null || value === 'no');
+    const track = this.state.tracks.find((entry) => entry.type === type && String(entry.id) === String(value));
+    if (!off && !track) return;
+    await this.command(['set_property', type === 'audio' ? 'aid' : 'sid', off ? 'no' : track.id]);
+    this.state[type === 'audio' ? 'audioId' : 'subtitleId'] = off ? null : track.id;
+    if (this.item.kind === 'episode' && this.item.grandparentRatingKey) {
+      const preference = off ? { off: true } : trackSignature(track);
+      this.trackPreferences[type] = preference;
+      this.emit('track-preference', type, preference);
+    }
+    this.emitState();
+  }
+
+  playbackInfo() {
+    if (this.state.directPlay || !this.client.conversionDecision) return Promise.resolve(this.snapshot());
+    this.conversionInfo ||= this.client.conversionDecision(this.hlsUrl || this.directUrl).catch(() => null);
+    return this.conversionInfo.then((decision) => {
+      if (decision && !this.closed) {
+        this.state.streamDecision = decision;
+        this.emitState();
+      }
+      return this.snapshot();
+    });
   }
 
   command(command) {
@@ -365,16 +449,8 @@ class NativeMpvPlayer extends EventEmitter {
       this.emitState();
       await this.command(['cycle', 'mute']);
     }
-    else if (action === 'audio') {
-      this.state.audioId = value;
-      this.emitState();
-      await this.command(['set_property', 'aid', value]);
-    }
-    else if (action === 'subtitle') {
-      this.state.subtitleId = value == null || value === 'no' ? null : value;
-      this.emitState();
-      await this.command(['set_property', 'sid', this.state.subtitleId == null ? 'no' : this.state.subtitleId]);
-    }
+    else if (action === 'audio') await this.selectTrack('audio', value);
+    else if (action === 'subtitle') await this.selectTrack('sub', value);
     else if (action === 'enhancement') await this.applyEnhancement(String(value));
     else if (action === 'shadow-detail') await this.applyShadowDetail(String(value));
     else if (action === 'resync') await this.command(['seek', 0, 'relative+exact']);
@@ -452,6 +528,9 @@ class NativeMpvPlayer extends EventEmitter {
   snapshot() {
     return {
       ...this.state,
+      streamWidth: Number(this.videoParams?.w) || 0,
+      streamHeight: Number(this.videoParams?.h) || 0,
+      videoSignal: videoSignal(this.videoParams, this.state.tracks),
       tracks: this.state.tracks.map((track) => ({ ...track })),
       markers: this.state.markers.map((marker) => ({ ...marker })),
     };

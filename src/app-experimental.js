@@ -86,11 +86,11 @@ function timeLeft(item) {
   return remaining ? `${formatTime(remaining)} left` : item.secondaryTitle || metadata(item);
 }
 
-function showToast(message) {
+function showToast(message, duration = 2600) {
   toastNode.textContent = message;
   toastNode.classList.add('show');
   clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toastNode.classList.remove('show'), 2600);
+  showToast.timer = setTimeout(() => toastNode.classList.remove('show'), duration);
 }
 
 function errorMessage(error) {
@@ -225,7 +225,7 @@ function heroMarkup(item, index = 0, count = 0) {
 function shelf(title, items, landscape = false) {
   if (!items?.length) return '';
   const visibleItems = items.slice(0, 80);
-  return `<section class="section"><div class="section-heading"><div class="section-heading-copy"><h2 class="section-title">${esc(title)}</h2><span>${visibleItems.length} ${visibleItems.length === 1 ? 'title' : 'titles'}</span></div><div class="section-controls" aria-label="${esc(title)} shelf controls">
+  return `<section class="section"${title === 'Continue Watching' ? ' data-continue-watching' : ''}><div class="section-heading"><div class="section-heading-copy"><h2 class="section-title">${esc(title)}</h2><span>${visibleItems.length} ${visibleItems.length === 1 ? 'title' : 'titles'}</span></div><div class="section-controls" aria-label="${esc(title)} shelf controls">
     <button class="rail-arrow rail-arrow-left is-hidden" type="button" data-action="rail-scroll" data-direction="-1" tabindex="-1" aria-label="Scroll ${esc(title)} left">‹</button>
     <button class="rail-arrow rail-arrow-right" type="button" data-action="rail-scroll" data-direction="1" tabindex="-1" aria-label="Scroll ${esc(title)} right">›</button>
   </div></div><div class="rail-shell"><div class="rail">${visibleItems.map((item) => card(item, { landscape })).join('')}</div></div></section>`;
@@ -370,7 +370,7 @@ function homeShelves() {
   const topRatedItems = allocate(topRated(library).filter((item) => !hiddenGemKeys.has(item.ratingKey)));
   const recentlyAddedItems = allocate(recentlyAdded);
   return [
-    shelf('Continue Watching', continueWatching, true),
+    shelf('Continue Watching', visibleContinueWatching(state.catalog, continueWatching), true),
     shelf('New Releases', newReleaseItems),
     ...personalRows.map((row) => shelf(row.title, row.items)),
     shelf('Top Picks for You', personalizedTopPicks),
@@ -521,7 +521,7 @@ function cinematicCard(item, { episode = false, portrait = false, alpha = null }
 
 function cinematicShelf(title, items, { episode = false, portrait = false } = {}) {
   if (!items?.length) return '';
-  return `<section class="section cinematic-section ${portrait ? 'cinematic-poster-section' : 'cinematic-landscape-section'}"><div class="cinematic-section-heading"><div class="cinematic-section-heading-copy"><h2 class="section-title">${esc(title)}</h2><span>${items.length} ${items.length === 1 ? 'title' : 'titles'}</span></div><div class="section-controls" aria-label="${esc(title)} shelf controls"><button class="rail-arrow rail-arrow-left is-hidden" type="button" data-action="rail-scroll" data-direction="-1" tabindex="-1" aria-label="Scroll ${esc(title)} left">‹</button><button class="rail-arrow rail-arrow-right" type="button" data-action="rail-scroll" data-direction="1" tabindex="-1" aria-label="Scroll ${esc(title)} right">›</button></div></div>
+  return `<section class="section cinematic-section ${portrait ? 'cinematic-poster-section' : 'cinematic-landscape-section'}"${title === 'Continue Watching' ? ' data-continue-watching' : ''}><div class="cinematic-section-heading"><div class="cinematic-section-heading-copy"><h2 class="section-title">${esc(title)}</h2><span>${items.length} ${items.length === 1 ? 'title' : 'titles'}</span></div><div class="section-controls" aria-label="${esc(title)} shelf controls"><button class="rail-arrow rail-arrow-left is-hidden" type="button" data-action="rail-scroll" data-direction="-1" tabindex="-1" aria-label="Scroll ${esc(title)} left">‹</button><button class="rail-arrow rail-arrow-right" type="button" data-action="rail-scroll" data-direction="1" tabindex="-1" aria-label="Scroll ${esc(title)} right">›</button></div></div>
     <div class="rail-shell"><div class="rail">${items.slice(0, 40).map((item) => cinematicCard(item, { episode, portrait })).join('')}</div></div>
   </section>`;
 }
@@ -529,7 +529,7 @@ function cinematicShelf(title, items, { episode = false, portrait = false } = {}
 function cinematicHomePage() {
   const { movies, shows, continueWatching, watchlist } = state.catalog;
   const library = uniqueTitles([...movies, ...shows]);
-  const unfinished = unfinishedContinueWatching(continueWatching);
+  const unfinished = unfinishedContinueWatching(visibleContinueWatching(state.catalog, continueWatching));
   const becauseCandidate = recommendationRows(library, 1)[0] || null;
   const becauseLimit = Math.min(24, Math.max(2, Math.floor(library.length / 2)));
   const becauseRow = becauseCandidate ? { ...becauseCandidate, items: uniqueTitles(becauseCandidate.items).slice(0, becauseLimit) } : null;
@@ -705,9 +705,10 @@ function cinematicLibraryPage(items, kind) {
     || items.find((item) => item.ratingKey === state.hero?.ratingKey)
     || items[0];
   state.cinematicHeroKey = selected?.ratingKey || null;
+  const visibleProgress = visibleContinueWatching(state.catalog);
   const continueItems = isSeries
-    ? unfinishedContinueWatching(state.catalog.continueWatching.filter((item) => item.kind === 'episode')).slice(0, 24)
-    : unfinishedContinueWatching(state.catalog.continueWatching.filter((item) => item.kind !== 'episode' && item.kind !== 'show')).slice(0, 12);
+    ? unfinishedContinueWatching(visibleProgress.filter((item) => item.kind === 'episode')).slice(0, 24)
+    : unfinishedContinueWatching(visibleProgress.filter((item) => item.kind !== 'episode' && item.kind !== 'show')).slice(0, 12);
   const recentItems = [...items].sort((left, right) => Number(right.addedAt || 0) - Number(left.addedAt || 0)).slice(0, 18);
   const background = selected?.backdropPath || selected?.posterPath;
   return `<div class="screen cinematic-page cinematic-library-page" data-cinematic-kind="${kind}">
@@ -818,7 +819,7 @@ function settingsPage() {
       <section class="settings-card connection-card"><div class="settings-card-head"><span class="settings-icon">●</span><div><span class="settings-kicker">Plex</span><h2>Media Server</h2></div></div>
         <div class="connection-details"><span>Connection</span><strong>${connectionLabel}</strong><span>Server</span><strong class="server-value">${esc(serverLabel)}</strong><span>Internet outage</span><strong>${esc(outageLabel)}</strong></div>
         <div class="secure-note"><span>✓</span><div><strong>${state.config.offlineLanReady ? 'Local playback ready' : 'Remembered securely'}</strong><small>${state.config.offlineLanReady ? 'Minova will switch to the saved LAN address automatically when internet access is unavailable.' : 'Your token is encrypted by Windows and restored automatically.'}</small></div></div>
-        <div class="settings-actions"><button class="secondary settings-button" data-action="sync">Sync Plex now</button>${state.config.demoMode ? '' : '<button class="danger settings-button" data-action="disconnect">Disconnect</button>'}</div>
+        <div class="settings-actions"><button class="secondary settings-button" data-action="sync">Sync Plex now</button>${state.catalog?.hiddenContinueWatching?.length ? '<button class="secondary settings-button" data-action="restore-continue-watching">Restore hidden Continue Watching titles</button>' : ''}${state.config.demoMode ? '' : '<button class="danger settings-button" data-action="disconnect">Disconnect</button>'}</div>
       </section>
       <section class="settings-card storage-card"><div class="settings-card-head"><span class="settings-icon">▣</span><div><span class="settings-kicker">Offline</span><h2>Artwork storage</h2></div></div>
         <p>Save posters, backdrops, and cast photos as you browse. Cached artwork remains available when Plex is reachable only through your local network.</p>
@@ -989,7 +990,11 @@ function playerPage(payload) {
   </div>`;
 }
 
+const browsePosition = createBrowsePosition(appRoot, state);
+
 function render() {
+  browsePosition.capture();
+  continueWatchingMenu.close();
   clearTimeout(nextUpTimer);
   if (!state.config) { appRoot.innerHTML = loading('Starting Minova Cinema…'); refreshUpdateDialog(); return; }
   if (!state.config.connected && !state.config.demoMode) { appRoot.innerHTML = onboarding(); bindPage(); refreshUpdateDialog(); return; }
@@ -1003,6 +1008,7 @@ function render() {
   else if (state.route.type === 'next-up') appRoot.innerHTML = nextUpPage(state.route);
   else appRoot.innerHTML = browsePage();
   bindPage();
+  browsePosition.restore();
   refreshUpdateDialog();
   if (state.route.type === 'next-up' && state.route.autoplay) {
     nextUpTimer = setTimeout(() => {
@@ -1075,7 +1081,7 @@ function bindDynamicMediaCards(root) {
     if (state.tab === 'home' && item) updateHero(item);
     if (state.route.type === 'browse' && ['home', 'movies', 'series'].includes(state.tab) && item) updateCinematicHero(item);
     if (node.matches('.cinematic-episode-card')) updateCinematicEpisode(node);
-    revealRailCard(node, 'smooth');
+    if (!browsePosition.isRestoringFocus()) revealRailCard(node, 'smooth');
   }));
 }
 
@@ -1491,7 +1497,7 @@ async function loadCatalog() {
   try {
     state.catalog = await window.minova.loadCatalog();
     state.catalogSyncedAt = Date.now();
-    state.hero = unfinishedContinueWatching(state.catalog.continueWatching)[0] || state.catalog.movies[0] || state.catalog.shows[0] || null;
+    state.hero = unfinishedContinueWatching(visibleContinueWatching(state.catalog))[0] || state.catalog.movies[0] || state.catalog.shows[0] || null;
     state.loading = false; state.error = null; state.route = { type: 'browse' };
     if (['movies', 'grid-click'].includes(state.config.captureView)) state.tab = 'movies';
     else if (state.config.captureView === 'series') state.tab = 'series';
@@ -1533,7 +1539,7 @@ async function syncCatalog(button = null, { silent = false } = {}) {
   try {
     const catalog = await window.minova.loadCatalog();
     state.catalog = catalog;
-    state.hero = unfinishedContinueWatching(catalog.continueWatching)[0] || catalog.movies[0] || catalog.shows[0] || null;
+    state.hero = unfinishedContinueWatching(visibleContinueWatching(catalog))[0] || catalog.movies[0] || catalog.shows[0] || null;
     state.catalogSyncedAt = Date.now();
     if (!silent) showToast('Plex library synced.');
     return true;
@@ -1595,15 +1601,17 @@ async function resolveSeriesPlayback(show, seasons) {
 async function openDetails(key) {
   seasonSelectionRequest += 1;
   pushRoute({ type: 'detail', item: findItem(key) || { ratingKey: key, title: 'Loading…' }, children: [] });
+  const pendingRoute = state.route;
   try {
     const item = await window.minova.details(key);
     const children = item?.kind === 'show' || item?.kind === 'season' ? await window.minova.children(key) : [];
     const seriesPlayback = item?.kind === 'show' ? await resolveSeriesPlayback(item, children) : null;
     const activeSeason = item?.kind === 'show' ? children.find((season) => season.ratingKey === seriesPlayback?.episode?.parentRatingKey) || children[0] : null;
     const episodes = activeSeason ? await window.minova.children(activeSeason.ratingKey).catch(() => []) : [];
+    if (state.route !== pendingRoute) return;
     state.route = {
       type: 'detail',
-      item: item || findItem(key),
+      item: item || findItem(key) || pendingRoute.item,
       children,
       seriesPlayback,
       activeSeasonKey: activeSeason?.ratingKey || null,
@@ -1611,7 +1619,11 @@ async function openDetails(key) {
       seasonEpisodes: activeSeason ? { [activeSeason.ratingKey]: episodes } : {},
     };
     render();
-  } catch (error) { showToast(errorMessage(error)); goBack(); }
+  } catch (error) {
+    if (state.route !== pendingRoute) return;
+    showToast(errorMessage(error));
+    goBack();
+  }
 }
 
 function focusSeason(key) {
@@ -1707,13 +1719,13 @@ async function openCollection(key) {
   } catch (error) { showToast(errorMessage(error)); }
 }
 
-async function play(key, { replace = false } = {}) {
+async function play(key, { replace = false, restart = false } = {}) {
   const previousRoute = state.route;
   if (!replace) state.routeStack.push(previousRoute);
   state.route = { type: 'player', payload: null };
   render();
   try {
-    const payload = await window.minova.nativePlayer.start(key, state.config.quality || 'original');
+    const payload = await window.minova.nativePlayer.start(key, state.config.quality || 'original', restart);
     state.route = { type: 'player', payload };
     render();
   } catch (error) {
@@ -1738,6 +1750,11 @@ async function openPerson(credit) {
 function stopPlayback() {
   if (state.route.type === 'player') window.minova.nativePlayer.stop().catch(() => {});
 }
+
+const continueWatchingMenu = bindContinueWatchingMenu({
+  root: appRoot, state, findItem, render, open: openDetails,
+  play: (key) => play(key, { restart: true }), notify: showToast, toast: toastNode,
+});
 
 document.addEventListener('click', async (event) => {
   const target = event.target.closest('[data-action]');
@@ -1807,6 +1824,7 @@ document.addEventListener('click', async (event) => {
   }
   else if (action === 'alpha-jump') jumpToLetter(target.dataset.letter);
   else if (action === 'sync') await syncCatalog(target);
+  else if (action === 'restore-continue-watching') await restoreHiddenTitles(state, render, showToast);
   else if (action === 'check-update') {
     try {
       state.update = await window.minova.updates.check();
@@ -2179,9 +2197,9 @@ window.__runMinovaQa = async function runMinovaQa() {
   check('Shelf left arrow stays hidden before moving right', scrollableSection?.querySelector('.rail-arrow-left')?.classList.contains('is-hidden'), scrollableSection?.querySelector('.rail-arrow-left')?.className || 'missing');
   const wheelRail = scrollableSection?.querySelector('.rail');
   const homePage = document.querySelector('.cinematic-home-page .cinematic-scroll');
+  homePage.scrollTop = 0;
   const brandTopBeforeScroll = document.querySelector('.cinematic-brand-header')?.getBoundingClientRect().top;
   const railBeforeWheel = Number(wheelRail?.scrollLeft || 0);
-  homePage.scrollTop = 0;
   wheelRail?.dispatchEvent(new WheelEvent('wheel', { deltaY: 260, bubbles: true, cancelable: true })); await wait(100);
   check('Mouse wheel scrolls the page vertically without moving the shelf', homePage.scrollTop > 0 && Number(wheelRail?.scrollLeft || 0) === railBeforeWheel, `page=${homePage.scrollTop}; rail=${wheelRail?.scrollLeft || 0}`);
   check('Minova wordmark remains at the page top and scrolls out of view', (document.querySelector('.cinematic-brand-header')?.getBoundingClientRect().top || 0) < brandTopBeforeScroll - 100, `${brandTopBeforeScroll}:${document.querySelector('.cinematic-brand-header')?.getBoundingClientRect().top}`);
@@ -2347,6 +2365,7 @@ window.__runMinovaQa = async function runMinovaQa() {
   gridOrganization?.focus(); await press('ArrowDown');
   check('Down from alphabetical layout reaches Save browsing layout', document.activeElement?.dataset?.action === 'save-browsing', activeLabel());
 
+  if (state.config.demoMode) await checkBrowseControls({ root: appRoot, state, check, wait });
   const failed = results.filter((result) => !result.passed);
   return { passed: failed.length === 0, total: results.length, failed: failed.length, results };
 };
