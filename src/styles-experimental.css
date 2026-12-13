@@ -324,7 +324,7 @@ body.fullscreen .content, body.fullscreen .detail-bg { inset-block-start: 0; }
 .cinematic-card-title { position: absolute; z-index: 2; right: 14px; bottom: 16px; left: 14px; overflow: hidden; color: #f7fafc; font-family: var(--cinema-title-font); font-size: 15px; font-weight: 700; letter-spacing: -.015em; text-align: left; text-overflow: ellipsis; text-shadow: 0 2px 8px #000; text-transform: none; white-space: nowrap; }
 .cinematic-card .progress { right: 12px; bottom: 7px; left: 12px; height: 4px; overflow: hidden; border-radius: 3px; background: rgba(151,177,194,.32); }
 .cinematic-card img { filter: saturate(.9) contrast(1.04); }
-.cinematic-poster-card.media-card { display: flex; height: auto; min-height: 0; flex: 0 0 clamp(150px, 12.2vw, 196px); aspect-ratio: auto; align-self: flex-start; flex-direction: column; overflow: visible; border: 0; border-radius: 10px; background: transparent; box-shadow: none; text-align: left; }
+.cinematic-poster-card.media-card { display: flex; width: clamp(150px, 12.2vw, 196px); min-width: 0; max-width: clamp(150px, 12.2vw, 196px); height: auto; min-height: 0; flex: 0 0 clamp(150px, 12.2vw, 196px); aspect-ratio: auto; align-self: flex-start; flex-direction: column; overflow: visible; border: 0; border-radius: 10px; background: transparent; box-shadow: none; text-align: left; }
 .cinematic-poster-card.media-card::after { display: none; }
 .cinematic-poster-card.media-card:hover { border-color: transparent; transform: translateY(-2px); }
 .cinematic-poster-card.media-card:focus-visible { border: 0; outline: none; transform: translateY(-3px) scale(1.018); box-shadow: none; }
@@ -332,7 +332,7 @@ body.fullscreen .content, body.fullscreen .detail-bg { inset-block-start: 0; }
 .cinematic-poster-card:hover .cinematic-poster-art { border-color: rgba(146,174,193,.45); }
 .cinematic-poster-card:focus-visible .cinematic-poster-art { border: 2px solid var(--cyan); box-shadow: 0 15px 42px rgba(0,0,0,.5), 0 9px 26px rgba(22,216,228,.18); }
 .cinematic-poster-art > img { width: 100%; height: 100%; object-fit: cover; }
-.cinematic-poster-copy { display: block; min-width: 0; padding: 11px 3px 3px; }
+.cinematic-poster-copy { display: block; width: 100%; min-width: 0; max-width: 100%; padding: 11px 3px 3px; overflow: hidden; }
 .cinematic-poster-copy strong { display: block; overflow: hidden; color: #f2f6f9; font-family: var(--cinema-title-font); font-size: 14px; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
 .cinematic-poster-copy small { display: block; margin-top: 4px; overflow: hidden; color: #718497; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .cinematic-poster-card .badge { top: 8px; right: 8px; }

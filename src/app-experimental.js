@@ -2141,6 +2141,8 @@ window.__runMinovaQa = async function runMinovaQa() {
   const firstPosterSection = posterSections[0];
   const firstPosterHeading = firstPosterSection?.querySelector('.cinematic-section-heading-copy');
   const firstPosterCard = firstPosterSection?.querySelector('.cinematic-poster-card');
+  const firstShelfPosterWidths = [...(firstPosterSection?.querySelectorAll('.cinematic-poster-card') || [])].map((cardNode) => cardNode.getBoundingClientRect().width);
+  check('Long movie and show names cannot widen portrait shelf cards', firstShelfPosterWidths.length > 2 && Math.max(...firstShelfPosterWidths) - Math.min(...firstShelfPosterWidths) < 1, firstShelfPosterWidths.join(','));
   check('Shelf headings and cards use one horizontal gutter', Boolean(firstPosterHeading && firstPosterCard) && Math.abs(firstPosterHeading.getBoundingClientRect().left - firstPosterCard.getBoundingClientRect().left) < 2, `${firstPosterHeading?.getBoundingClientRect().left}:${firstPosterCard?.getBoundingClientRect().left}`);
   const firstPosterRail = firstPosterSection?.querySelector('.rail');
   const homeSections = [...document.querySelectorAll('.home-shelves > .cinematic-section')];

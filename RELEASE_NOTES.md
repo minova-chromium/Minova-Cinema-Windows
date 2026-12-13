@@ -1,23 +1,20 @@
-# Minova Cinema Desktop 1.1.2
+# Minova Cinema Desktop 1.1.3
 
-This picture update adds a selective Shadow Detail control for dark shows and movies while keeping the original presentation untouched by default.
+This layout update keeps every movie and TV-show poster consistent throughout the desktop discovery interface.
 
 ## Highlights
 
-- Adds **Shadow Detail** controls with Off, Low, Medium, and High levels directly in the native playback bar.
-- Uses GPU shaders that lift near-black detail while preserving true black, color, midtones, and highlights.
-- Saves one preference for an entire Plex show, so choosing a level once applies automatically to every episode.
-- Keeps movie preferences title-specific so unrelated films retain their original picture.
-- Composes Shadow Detail with the existing Balanced and ArtCNN enhancement modes instead of replacing them.
-- Limits stored picture preferences to the 250 most recently configured shows and movies.
-- Preserves the existing skip-intro/credits controls, 250% volume boost, mini-player, offline LAN support, updater, and branded installer.
-
-Shadow Detail remains Off for every title until the viewer enables it. The setting can be changed or returned to Off at any time during playback.
+- Locks portrait shelf cards to one responsive width and a consistent 2:3 artwork frame.
+- Prevents long movie and show names from widening individual cards.
+- Crops unusual Plex artwork cleanly without stretching or changing neighboring posters.
+- Keeps poster grids responsive while preserving identical sizing in Home and recommendation shelves.
+- Adds automated and full renderer regression checks for poster dimensions.
+- Preserves playback, Shadow Detail, skip-intro/credits controls, volume boost, offline LAN support, automatic updates, and the branded installer.
 
 Users on 1.0.0 need to install a newer build manually once because 1.0.0 did not contain the updater. Versions 1.0.2 and newer can discover and install this release from inside the app.
 
 ## Installer verification
 
-`Minova-Cinema-Desktop-1.1.2-Setup.exe`
+`Minova-Cinema-Desktop-1.1.3-Setup.exe`
 
-SHA-256: `3A5315F595D93FE0BD32746E85DFDD0CC482F7C056E3AD9A10129C4377F650AD`
+SHA-256: `9D90D23D7C1F92B979ABB593F888FB12555A31ADD8EE31BD59ED157E85A39E4E`

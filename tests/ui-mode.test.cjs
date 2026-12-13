@@ -36,3 +36,13 @@ test('both interfaces expose the Stable and Experimental UI setting', () => {
     assert.match(renderer, /window\.minova\.setUiMode\(mode\)/);
   }
 });
+
+test('experimental portrait shelves keep every poster card at one fixed width', () => {
+  const styles = read('src/styles-experimental.css');
+  const renderer = read('src/app-experimental.js');
+
+  assert.match(styles, /\.cinematic-poster-card\.media-card\s*\{[^}]*width:\s*clamp\(150px,\s*12\.2vw,\s*196px\);[^}]*min-width:\s*0;[^}]*max-width:\s*clamp\(150px,\s*12\.2vw,\s*196px\);/s);
+  assert.match(styles, /\.cinematic-poster-art\s*\{[^}]*aspect-ratio:\s*2\s*\/\s*3;/s);
+  assert.match(styles, /\.cinematic-poster-art\s*>\s*img\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;/s);
+  assert.match(renderer, /Long movie and show names cannot widen portrait shelf cards/);
+});
