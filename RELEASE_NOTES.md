@@ -1,3 +1,27 @@
+# Minova Cinema for Windows 2.0.0
+
+**[Download the Windows x64 installer](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.0/Minova-Cinema-Desktop-2.0.0-Setup.exe)**
+
+Minova Cinema now runs as a native Rust app. Browse personalized rows, choose a version of a title, open chapters and episodes without leaving the player, and tune audio and subtitles for your setup. The player supports Direct Play, advanced upscaling on eligible GPUs, a pinned pop-out, and automatic A/V resync. HDR sources currently use SDR output.
+
+### If you already use Electron
+
+Accept the **1.1.6** update in the old app. It installs the final Electron version and asks whether you want to switch.
+
+- **Switch to Rust** downloads and verifies the 2.0.0 installer. Setup asks for confirmation before replacing the old app.
+- **Not now** postpones the decision until a later launch.
+- **Stay on Electron** keeps 1.1.6 and stops reminders. You can change your mind under **Settings → Review upgrade**. Electron support ends with 1.1.6, including security fixes.
+
+Sign in with the same Plex account and select the same server to recover your watch history and Continue Watching. Electron settings remain on disk. Rust uses a separate profile. You may need to sign in again and set playback preferences.
+
+### Downloads and source
+
+- [Rust 2.0.0 for Windows x64](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.0/Minova-Cinema-Desktop-2.0.0-Setup.exe)
+- [Final Electron 1.1.6 with the optional switch](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.0/Minova-Cinema-Electron-1.1.6-Setup.exe)
+- [Application source and build instructions](https://github.com/minova-chromium/Minova-Cinema-Windows/tree/v2.0.0/rust) · [Final Electron source](https://github.com/minova-chromium/Minova-Cinema-Windows/tree/v1.1.6) · [Playback sources, patches, recipes and dependency index](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.0/Minova-Playback-Sources.zip)
+
+Both installers are unsigned. Windows may show an unknown publisher warning. See SHA256SUMS.txt for hashes. The playback source archive documents the available upstream revisions, including dependencies for which the historical build used moving branches. The legacy update feed intentionally stays on Electron 1.1.6.
+
 # Minova Cinema Desktop 1.1.6
 
 Final Electron release. Both layouts offer the option to switch to Minova Cinema 2.0.0 for Windows. Choose **Stay on Electron** to permanently disable reminders, **Not now** to decide on a later launch or **Switch to Rust** to verify and open the installer. To reconsider, open **Settings → Review upgrade**. No further updates or security fixes are planned for Electron.

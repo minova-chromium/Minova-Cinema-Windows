@@ -1,4 +1,16 @@
-# Minova Cinema Desktop
+# Minova Cinema for Windows
+
+[**Download Minova Cinema 2.0.0 for Windows x64**](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.0/Minova-Cinema-Desktop-2.0.0-Setup.exe) · [Rust user guide](rust/README.md) · [Release notes](RELEASE_NOTES.md)
+
+The native Rust edition is the active Windows app. It uses Plex for library artwork, playback progress, Continue Watching and watch history. HDR files currently play through SDR tone mapping.
+
+### Build the Windows app
+
+Follow the [native build instructions](rust/README.md#build-locally). Run `pnpm install --frozen-lockfile` in the repository root for the NSIS packaging tools, then run `scripts\Build-RustInstaller.ps1`. The output is under `dist\native-2.0.0`.
+
+### Maintaining the migration path
+
+Keep the signed-off 1.1.6 Electron setup and its SHA-512 metadata on every subsequent Windows release for old clients. The legacy file `latest.yml` points only to `Minova-Cinema-Electron-1.1.6-Setup.exe`. The Rust app checks the newest stable release for the version-matched `Minova-Cinema-Desktop-X.Y.Z-Setup.exe` asset. Never replace the v2.0.0 desktop asset because the final Electron release pins its SHA-256. Use a new version for subsequent releases.
 
 ## Final Electron release 1.1.6
 
