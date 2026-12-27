@@ -1,3 +1,9 @@
+# Minova Cinema Desktop 1.1.6
+
+Final Electron release. Both layouts offer the option to switch to Minova Cinema 2.0.0 for Windows. Choose **Stay on Electron** to permanently disable reminders, **Not now** to decide on a later launch or **Switch to Rust** to verify and open the installer. To reconsider, open **Settings → Review upgrade**. No further updates or security fixes are planned for Electron.
+
+The Rust installer replaces the application after confirmation and preserves the Electron profile on disk. Reconnect to the same Plex server and account for your watch history. Local preferences remain separate.
+
 # Minova Cinema Desktop 1.1.5
 
 ## What's new

@@ -216,9 +216,6 @@ body.fullscreen .content, body.fullscreen .detail-bg { inset-block-start: 0; }
 .settings-card .field select { height: 52px; }
 .settings-button { width: fit-content; margin-top: 16px; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.update-progress { height: 6px; overflow: hidden; margin: 2px 0 4px; border-radius: 999px; background: rgba(8,12,18,.6); }
-.update-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--teal), var(--cyan)); transition: width .2s ease; }
-.update-version { display: block; margin-top: 13px; color: var(--steel); font-size: 11px; }
 .connection-details { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 9px 14px; padding: 13px 0; border-top: 1px solid rgba(113,129,149,.2); border-bottom: 1px solid rgba(113,129,149,.2); }
 .connection-details span { color: var(--muted); font-size: 13px; }
 .connection-details strong { min-width: 0; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
@@ -291,19 +288,6 @@ body.fullscreen .content, body.fullscreen .detail-bg { inset-block-start: 0; }
 #toast { position: fixed; z-index: 2000; left: 50%; bottom: 34px; transform: translate(-50%, 30px); padding: 13px 20px; border: 1px solid var(--raised); border-radius: 9px; color: var(--white); background: rgba(23,32,44,.95); opacity: 0; pointer-events: none; transition: .2s ease; box-shadow: 0 12px 40px rgba(0,0,0,.4); }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-.update-dialog { position: fixed; z-index: 2800; inset: 36px 0 0; display: grid; padding: 28px; place-items: center; background: rgba(2,6,10,.72); backdrop-filter: blur(16px); }
-.update-dialog[hidden] { display: none; }
-.update-dialog-card { width: min(520px, calc(100vw - 48px)); padding: 30px; border: 1px solid rgba(113,129,149,.32); border-radius: 18px; background: linear-gradient(145deg, rgba(23,32,44,.99), rgba(10,16,23,.99)); box-shadow: 0 28px 90px rgba(0,0,0,.55), 0 0 0 1px rgba(22,216,228,.04) inset; }
-.update-dialog-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; color: var(--white); font-size: 13px; font-weight: 800; letter-spacing: .1em; }
-.update-dialog-brand img { width: 28px; height: 28px; }
-.update-dialog-kicker { color: var(--cyan); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
-.update-dialog h2 { margin: 8px 0 10px; font-size: 30px; letter-spacing: -.6px; }
-.update-dialog p { margin: 0; color: var(--muted); font-size: 16px; line-height: 1.5; }
-.update-dialog small { display: block; margin-top: 14px; color: var(--steel); }
-.update-dialog-progress { height: 7px; margin-top: 22px; overflow: hidden; border-radius: 999px; background: rgba(8,12,18,.75); }
-.update-dialog-progress span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--cobalt), var(--cyan), var(--teal)); transition: width .2s ease; }
-.update-dialog-actions { display: flex; justify-content: flex-end; gap: 11px; margin-top: 26px; }
-.update-dialog-actions button { min-width: 122px; }
 
 @media (max-width: 1250px) {
   .topbar { padding: 0 25px; gap: 12px; }

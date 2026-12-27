@@ -34,7 +34,9 @@ contextBridge.exposeInMainWorld('minova', {
   },
   updates: {
     getState: () => ipcRenderer.invoke('update:get-state'),
-    check: () => ipcRenderer.invoke('update:check'),
+    review: () => ipcRenderer.invoke('update:review'),
+    defer: () => ipcRenderer.invoke('update:defer'),
+    stay: () => ipcRenderer.invoke('update:stay'),
     install: () => ipcRenderer.invoke('update:install'),
     onState: (callback) => {
       const listener = (_event, state) => callback(state);

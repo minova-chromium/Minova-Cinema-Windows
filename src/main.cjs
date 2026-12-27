@@ -1,7 +1,7 @@
 const { app, BrowserWindow, desktopCapturer, ipcMain, nativeImage, protocol, safeStorage, screen, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { autoUpdater } = require('electron-updater');
+const { createUpgrade } = require('./rust-upgrade.cjs');
 const { ArtworkCache } = require('./artwork-cache.cjs');
 const { PlexClient, isPlexOwnedHost, isTrustedExternalArtworkUrl, normalizeServer, plexHeaders, rewritePlaylist } = require('./plex.cjs');
 const { awaitPlexAuthorization, createPlexPin, discoverPlexServers } = require('./plex-auth.cjs');
@@ -26,13 +26,9 @@ let lanDiscoveryPromise;
 let lastLanDiscoveryAt = 0;
 let lanRediscoveryAttempted = false;
 const rejectedLanCandidates = new Map();
-let updateTimer;
-let updateAccepted = false;
+let upgrade;
+let pendingPlaybackStarts = 0;
 let artworkCache;
-let updateState = {
-  status: 'idle', currentVersion: app.getVersion(), availableVersion: null,
-  progress: 0, message: 'Automatic update checks are enabled.',
-};
 const demoMode = process.argv.includes('--demo');
 const captureArgument = process.argv.find((value) => value.startsWith('--capture='));
 const captureView = process.argv.find((value) => value.startsWith('--capture-view='))?.slice('--capture-view='.length);
@@ -88,88 +84,6 @@ function migratePreviousDesktopProfile() {
 }
 
 function getClientIdentifier() { return ensureClientIdentifier(configPath()); }
-
-function publishUpdateState(patch = {}) {
-  updateState = { ...updateState, ...patch, currentVersion: app.getVersion() };
-  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
-    mainWindow.webContents.send('update:state', updateState);
-  }
-  return updateState;
-}
-
-async function checkForAppUpdates() {
-  if (!app.isPackaged || demoMode || qaMode) {
-    return publishUpdateState({ status: 'disabled', message: 'Update checks run in installed production builds.' });
-  }
-  if (['checking', 'available', 'downloading', 'downloaded'].includes(updateState.status)) return updateState;
-  publishUpdateState({ status: 'checking', progress: 0, message: 'Checking GitHub for updates…' });
-  try {
-    await autoUpdater.checkForUpdates();
-  } catch {
-    publishUpdateState({ status: 'error', message: 'The update service could not be reached. Try again later.' });
-  }
-  return updateState;
-}
-
-function setupAutoUpdater() {
-  if (!app.isPackaged || demoMode || qaMode) {
-    publishUpdateState({ status: 'disabled', message: 'Update checks run in installed production builds.' });
-    return;
-  }
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.allowPrerelease = false;
-  // The public update artifact is Minova's custom bootstrapper. It embeds the
-  // NSIS core, so there is no compatible differential blockmap to request.
-  autoUpdater.disableDifferentialDownload = true;
-  autoUpdater.on('checking-for-update', () => publishUpdateState({ status: 'checking', progress: 0, message: 'Checking GitHub for updates…' }));
-  autoUpdater.on('update-available', (info) => {
-    updateAccepted = false;
-    publishUpdateState({
-      status: 'available', availableVersion: info.version, progress: 0,
-      message: `Minova Cinema ${info.version} is available.`,
-    });
-  });
-  autoUpdater.on('download-progress', (progress) => publishUpdateState({
-    status: 'downloading', progress: Math.max(0, Math.min(100, Math.round(progress.percent || 0))),
-    message: `Downloading update… ${Math.round(progress.percent || 0)}%`,
-  }));
-  autoUpdater.on('update-not-available', () => publishUpdateState({
-    status: 'up-to-date', availableVersion: null, progress: 0,
-    message: `Minova Cinema ${app.getVersion()} is up to date.`,
-  }));
-  autoUpdater.on('update-downloaded', (info) => {
-    publishUpdateState({
-      status: 'downloaded', availableVersion: info.version, progress: 100,
-      message: updateAccepted ? `Installing Minova Cinema ${info.version}…` : `Minova Cinema ${info.version} is ready to install.`,
-    });
-    if (updateAccepted) setTimeout(() => autoUpdater.quitAndInstall(false, true), 900);
-  });
-  autoUpdater.on('error', () => publishUpdateState({
-    status: 'error', progress: 0, message: 'The update service could not be reached. Try again later.',
-  }));
-  setTimeout(() => checkForAppUpdates(), 5000);
-  updateTimer = setInterval(() => checkForAppUpdates(), 6 * 60 * 60 * 1000);
-  updateTimer.unref?.();
-}
-
-async function acceptAppUpdate() {
-  if (!app.isPackaged || demoMode || qaMode) throw new Error('Updates can only be installed from a production build.');
-  if (updateState.status === 'available') {
-    updateAccepted = true;
-    publishUpdateState({ status: 'downloading', progress: 0, message: `Downloading Minova Cinema ${updateState.availableVersion}…` });
-    await autoUpdater.downloadUpdate();
-    return updateState;
-  }
-  if (updateState.status === 'downloaded') {
-    updateAccepted = true;
-    publishUpdateState({ message: `Installing Minova Cinema ${updateState.availableVersion}…` });
-    setImmediate(() => autoUpdater.quitAndInstall(false, true));
-    return updateState;
-  }
-  if (updateState.status === 'downloading') return updateState;
-  throw new Error('No update is ready to install.');
-}
 
 function removeObsoleteStandalonePlayer() {
   if (!app.isPackaged) return;
@@ -561,9 +475,20 @@ async function installMediaProtocol() {
 }
 
 function registerIpc() {
-  ipcMain.handle('update:get-state', () => updateState);
-  ipcMain.handle('update:check', () => checkForAppUpdates());
-  ipcMain.handle('update:install', () => acceptAppUpdate());
+  for (const [channel, action] of Object.entries({
+    'update:get-state': upgrade.state,
+    'update:review': upgrade.review,
+    'update:install': upgrade.install,
+    'update:defer': () => upgrade.dismiss(false),
+    'update:stay': () => upgrade.dismiss(true),
+  })) {
+    ipcMain.handle(channel, event => {
+      if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+        throw new Error('Invalid upgrade request.');
+      }
+      return action();
+    });
+  }
   ipcMain.handle('config:get', async () => {
     if (!demoMode) await discoverAndRememberLanFallback().catch(() => false);
     const connection = getConnection();
@@ -700,7 +625,12 @@ function registerIpc() {
     if (!item?.playback?.directPath) throw new Error('Plex did not provide a playable media part.');
     return { item, directUrl: proxyUrl(item.playback.directPath), hlsUrl: proxyUrl(client.transcodePath(key, quality === 'original' ? '1080' : quality)) };
   });
-  ipcMain.handle('native-player:start', async (_event, { key, quality, restart }) => startNativePlayback(key, quality, restart === true));
+  ipcMain.handle('native-player:start', async (_event, { key, quality, restart }) => {
+    if (upgrade.busy()) throw new Error('Finish or cancel setup before playing a title.');
+    pendingPlaybackStarts++;
+    try { return await startNativePlayback(key, quality, restart === true); }
+    finally { pendingPlaybackStarts--; }
+  });
   ipcMain.handle('native-player:preview', async (event, seconds) => {
     const player = nativePlayer;
     if (event.sender !== playerOverlay?.webContents || !player || !Number.isFinite(seconds)) return null;
@@ -1427,11 +1357,24 @@ app.whenReady().then(async () => {
   migratePreviousDesktopProfile();
   removeObsoleteStandalonePlayer();
   await installMediaProtocol();
+  upgrade = createUpgrade({
+    enabled: app.isPackaged && !demoMode && !qaMode && !captureArgument && !qaProfileArgument,
+    preview: demoMode && (qaReportArgument ? 'qa' : captureView === 'update-dialog'),
+    currentVersion: app.getVersion(),
+    tempDir: app.getPath('temp'),
+    playing: () => Boolean(nativePlayer || pendingPlaybackStarts),
+    read: readStored, write: writeStored,
+    notify: state => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('update:state', state);
+      }
+    },
+    quit: () => setImmediate(() => app.quit()),
+  });
   registerIpc();
   createWindow();
-  setupAutoUpdater();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { if (updateTimer) clearInterval(updateTimer); });
+app.on('before-quit', () => upgrade?.cancel());

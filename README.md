@@ -1,8 +1,12 @@
 # Minova Cinema Desktop
 
-The Windows edition mirrors the Android TV 2.9 visual language while adapting it for mouse, keyboard, and living-room remote input.
+## Final Electron release 1.1.6
 
-## Features
+Start Minova Cinema to choose **Switch to Rust**, **Not now** or **Stay on Electron**. Staying disables reminders. Use **Settings → Review upgrade** to switch later. This is the last Electron release and will receive no further updates or security fixes.
+
+Rust replaces the Windows application after a separate confirmation. Plex keeps server-side progress. Local settings stay separate and you may need to sign in again.
+
+## Electron features
 
 - Secure Plex browser sign-in with automatic owned/shared server discovery and local-first connection selection.
 - Automatic direct-LAN fallback for browsing and playback during internet outages when the Windows PC and Plex server remain on the same router.
@@ -22,7 +26,7 @@ The Windows edition mirrors the Android TV 2.9 visual language while adapting it
 - GPU scaling plus optional ArtCNN High and Ultra shader modes for 1080p-and-lower video.
 - Plex timeline progress plus watched and Watchlist updates.
 - Continue elsewhere handoff with confirmed Plex progress saving and foreground Continue Watching refresh.
-- Automatic update checks and in-app installation from official GitHub Releases.
+- Optional switch to Rust with installer verification.
 - Continuous or separated A–Z grid organization, Arrow-key navigation, Enter, Escape/Backspace, Ctrl+F search, and fullscreen controls.
 - Diverse recommendation shelves that favor recent viewing and distinctive genres without repeating the same leading titles.
 
@@ -45,7 +49,7 @@ pnpm install --frozen-lockfile
 pnpm run dist
 ```
 
-The installer is written to `dist`. During packaging, the build scripts download the checksum-pinned libmpv runtime and compile the native Windows host automatically.
+The installer is written to `dist`. Copy the pinned libmpv-2.dll from an existing 1.1.5 or 1.1.6 installation into vendor/native-host before building. The build scripts verify its hash and compile the native Windows host.
 
 The browsing interface is rendered by Electron, but video is not played through Chromium. A pinned `libmpv-2.dll` is loaded by Minova's native Windows media host and renders into a child HWND inside the main Electron window. The child surface has no separate top-level window, taskbar entry, focus target, or independent close button. Electron supplies the cinema-styled playback controls above that embedded surface.
 
@@ -53,7 +57,7 @@ libmpv is controlled over a private local IPC pipe. The Plex token remains in th
 
 The desktop application uses the separate application ID `com.minova.cinema.desktop`; it does not change the Android application ID, APK signing key, or Android release pipeline.
 
-Installed production builds check the public `minova-chromium/Minova-Cinema-Windows` GitHub Releases feed shortly after launch and every six hours while running. Updates download in the background and can be installed from Settings with **Install and restart**. `pnpm run dist` rewrites `latest.yml` to the custom `Setup.exe`, so both automatic updates and manual downloads use the same branded Minova updater. The generated `Update.exe` is the embedded NSIS core and must never be referenced by published update metadata.
+Older releases use latest.yml to find 1.1.6. This last Electron build never polls for updates. On request it downloads the pinned Windows 2.0.0 setup, checks the SHA-256 in src/rust-release.json and opens the interactive installer. Do not replace the published Rust installer with a different build.
 
 ## License
 

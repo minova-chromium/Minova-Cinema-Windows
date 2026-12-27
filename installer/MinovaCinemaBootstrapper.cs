@@ -26,6 +26,8 @@ namespace Minova.Cinema.Bootstrapper
         {
             InstallerOptions options = InstallerOptions.Parse(args);
             ExistingInstall existing = ExistingInstall.Detect();
+            if (options.TestMode && Array.IndexOf(args, "/fromElectron") >= 0)
+                existing = new ExistingInstall(BootstrapperEngine.DefaultInstallDirectory, "1.1.6");
             if (options.ForceFresh) existing = null;
             if (options.ForceUpdate && existing == null)
             {
@@ -38,8 +40,22 @@ namespace Minova.Cinema.Bootstrapper
                 options.InstalledVersion = existing.Version;
             }
 
+            // An old, cached Electron installer must never roll a Rust user back.
+            Version target, installed;
+            if (!options.TestMode && existing != null &&
+                Version.TryParse(existing.Version, out installed) &&
+                Version.TryParse(BootstrapperEngine.CurrentRelease.Version, out target) &&
+                installed > target)
+            {
+                if (!options.Silent) MessageBox.Show("You already have a newer version of Minova Cinema.", "Minova Cinema");
+                Environment.ExitCode = 1;
+                return;
+            }
+
             if (options.Silent)
             {
+                // An in-place engine change always requires an interactive choice.
+                if (options.SwitchingToRust && !options.TestMode) { Environment.ExitCode = 1; return; }
                 try { BootstrapperEngine.Install(options, null); }
                 catch (Exception error) { BootstrapperEngine.WriteLog(error); Environment.ExitCode = 1; }
                 return;
@@ -63,6 +79,16 @@ namespace Minova.Cinema.Bootstrapper
         internal InstallMode Mode = InstallMode.Fresh;
         internal string InstalledVersion = "";
         internal string InstallDirectory = BootstrapperEngine.DefaultInstallDirectory;
+        internal bool SwitchingToRust
+        {
+            get
+            {
+                Version target, installed;
+                return Mode == InstallMode.Update &&
+                    Version.TryParse(BootstrapperEngine.CurrentRelease.Version, out target) && target.Major >= 2 &&
+                    (!Version.TryParse(InstalledVersion, out installed) || installed.Major < 2);
+            }
+        }
 
         internal static InstallerOptions Parse(string[] args)
         {
@@ -131,6 +157,7 @@ namespace Minova.Cinema.Bootstrapper
             Version = String.IsNullOrWhiteSpace(version) ? "Installed" : version;
         }
 
+        private const string AppKey = @"Software\5a97384b-a65f-520d-b1b6-0fe6fca644df";
         internal static ExistingInstall Detect()
         {
             const string uninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\5a97384b-a65f-520d-b1b6-0fe6fca644df";
@@ -152,7 +179,13 @@ namespace Minova.Cinema.Bootstrapper
                     if (key == null) return null;
                     string location = Convert.ToString(key.GetValue("InstallLocation"));
                     string version = Convert.ToString(key.GetValue("DisplayVersion"));
-                    if (String.IsNullOrWhiteSpace(location)) return null;
+                    using (RegistryKey app = root.OpenSubKey(AppKey))
+                    {
+                        if (app != null && String.IsNullOrWhiteSpace(location))
+                            location = Convert.ToString(app.GetValue("InstallLocation"));
+                    }
+                    if (String.IsNullOrWhiteSpace(location) || !Path.IsPathRooted(location) ||
+                        !File.Exists(Path.Combine(location, "Minova Cinema.exe"))) return null;
                     return new ExistingInstall(location.TrimEnd('\\', '/'), version);
                 }
             }
@@ -209,7 +242,7 @@ namespace Minova.Cinema.Bootstrapper
                         throw new InvalidOperationException("Minova Cinema Setup stopped with installer code " + process.ExitCode + ".");
                 }
 
-                Report(report, options.Mode == InstallMode.Update ? "Keeping your preferences" : "Creating Windows shortcuts", 92);
+                Report(report, "Checking the installation", 92);
                 if (!options.StartMenuShortcut) RemoveStartMenuShortcut();
                 Validate(destination);
                 Report(report, options.Mode == InstallMode.Update ? "You are now up to date" : "Minova Cinema is ready", 100);
@@ -280,8 +313,8 @@ namespace Minova.Cinema.Bootstrapper
         private static string ProgressMessage(InstallMode mode, int percentage)
         {
             if (percentage < 42) return mode == InstallMode.Update ? "Updating application files" : "Installing application files";
-            if (percentage < 76) return mode == InstallMode.Update ? "Preserving your Plex connection" : "Adding native playback components";
-            if (percentage < 93) return mode == InstallMode.Update ? "Keeping your preferences" : "Finishing Windows integration";
+            if (percentage < 76) return "Adding native playback components";
+            if (percentage < 93) return "Finishing Windows integration";
             return "Running final checks";
         }
 
@@ -472,18 +505,24 @@ namespace Minova.Cinema.Bootstrapper
             StackPanel page = new StackPanel();
             contentHost.Children.Add(page);
             bool update = options.Mode == InstallMode.Update;
-            page.Children.Add(Eyebrow(update ? "UPDATE READY" : "WELCOME TO MINOVA"));
+            bool bridge = BootstrapperEngine.CurrentRelease.Version == "1.1.6";
+            page.Children.Add(Eyebrow(bridge ? "FINAL ELECTRON RELEASE" : options.SwitchingToRust ? "OPTIONAL SWITCH TO RUST" : update ? "UPDATE READY" : "WELCOME TO MINOVA"));
             TextBlock title = Text(update ? "Update Minova Cinema" : "Install Minova Cinema", 31, White, FontWeights.Bold);
             title.Margin = new Thickness(0, 10, 0, 0); page.Children.Add(title);
-            TextBlock subtitle = Text(update ? "A new version is ready. Your Plex connection, settings, and library stay exactly where they are." : "Set up the native Windows experience for your Plex library.", 14, Muted, FontWeights.Normal);
+            string description = bridge
+                ? "This installs Electron 1.1.6. Choose whether to switch to Rust when you open the app. Electron support ends with this version."
+                : options.SwitchingToRust
+                    ? "This replaces the Electron app with Minova Cinema for Windows, built in Rust. Cancel to keep your current app."
+                    : update ? "Update Minova Cinema and keep your saved preferences." : "Set up the native Windows experience for your Plex library.";
+            TextBlock subtitle = Text(description, 14, Muted, FontWeights.Normal);
             subtitle.TextWrapping = TextWrapping.Wrap; subtitle.LineHeight = 21; subtitle.Margin = new Thickness(0, 10, 0, 0); page.Children.Add(subtitle);
 
             if (update) BuildUpdateSummary(page); else BuildFreshOptions(page);
-            Button primary = PrimaryButton(update ? "Update Minova Cinema" : "Install Minova Cinema");
+            Button primary = PrimaryButton(options.SwitchingToRust ? "Switch to Rust" : update ? "Update Minova Cinema" : "Install Minova Cinema");
             primary.Margin = new Thickness(0, 28, 0, 0);
             primary.Click += delegate { BeginInstall(); };
             page.Children.Add(primary);
-            Button cancel = LinkButton("Not now");
+            Button cancel = LinkButton(options.SwitchingToRust ? "Keep Electron" : "Not now");
             cancel.Margin = new Thickness(0, 10, 0, 0);
             cancel.Click += delegate { Close(); };
             page.Children.Add(cancel);
@@ -505,8 +544,8 @@ namespace Minova.Cinema.Bootstrapper
             stack.Children.Add(versions);
             page.Children.Add(card);
             StackPanel assurances = new StackPanel { Margin = new Thickness(2, 20, 0, 0) };
-            assurances.Children.Add(InfoRow("✓", "Keeps your Plex sign-in and server connection"));
-            assurances.Children.Add(InfoRow("✓", "Keeps playback, subtitle, and interface preferences"));
+            assurances.Children.Add(InfoRow("✓", options.SwitchingToRust ? "Your watch history stays on your Plex server" : "Keeps your Plex sign-in and server connection"));
+            assurances.Children.Add(InfoRow("✓", options.SwitchingToRust ? "Sign in again and set up your playback preferences" : "Keeps playback, subtitle, and interface preferences"));
             assurances.Children.Add(InfoRow("✓", "Installs into your existing Minova Cinema folder"));
             page.Children.Add(assurances);
         }
@@ -596,7 +635,7 @@ namespace Minova.Cinema.Bootstrapper
             check.Child = Text("✓", 30, Cyan, FontWeights.Bold, HorizontalAlignment.Center, VerticalAlignment.Center); page.Children.Add(check);
             TextBlock title = Text(options.Mode == InstallMode.Update ? "You're now up to date" : "Minova Cinema is ready", 31, White, FontWeights.Bold);
             title.Margin = new Thickness(0, 22, 0, 0); page.Children.Add(title);
-            TextBlock copy = Text(options.Mode == InstallMode.Update ? "Minova Cinema " + BootstrapperEngine.CurrentRelease.Version + " is installed. Your Plex connection and preferences were preserved." : "Everything is installed. Connect to Plex and start watching on Windows.", 14, Muted, FontWeights.Normal);
+            TextBlock copy = Text(options.SwitchingToRust ? "The Rust edition is installed. Sign in with the same Plex account to continue watching." : options.Mode == InstallMode.Update ? "Minova Cinema " + BootstrapperEngine.CurrentRelease.Version + " is installed. Your Plex connection and preferences were preserved." : "Everything is installed. Connect to Plex and start watching on Windows.", 14, Muted, FontWeights.Normal);
             copy.TextWrapping = TextWrapping.Wrap; copy.LineHeight = 21; copy.Margin = new Thickness(0, 11, 0, 0); page.Children.Add(copy);
             launchToggle = new OptionToggle("Launch Minova Cinema", !options.TestMode); launchToggle.Margin = new Thickness(0, 28, 0, 0); page.Children.Add(launchToggle);
             Button finish = PrimaryButton("Finish"); finish.Margin = new Thickness(0, 30, 0, 0);

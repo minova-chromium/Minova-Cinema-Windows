@@ -19,9 +19,9 @@ const state = {
   syncing: false,
   manualSetup: false,
   plexSignIn: { status: 'idle', code: '', authorizationUrl: '', servers: [], error: null },
-  update: { status: 'idle', currentVersion: '', availableVersion: null, progress: 0, message: 'Automatic update checks are enabled.' },
+  update: { status: 'disabled' },
 };
-let dismissedUpdateVersion = null;
+const upgradeView = createUpgradeView(state);
 
 const tabs = [
   ['home', 'Home'], ['movies', 'Movies'], ['series', 'Series'],
@@ -92,70 +92,6 @@ function errorMessage(error) {
   return (error?.message || String(error || 'Something went wrong.'))
     .replace(/^Error invoking remote method '[^']+':\s*/i, '')
     .replace(/^(?:Error|TypeError):\s*/i, '');
-}
-
-function updateButtonLabel() {
-  if (state.update?.status === 'checking') return 'Checking…';
-  if (state.update?.status === 'downloading') return `Downloading… ${state.update.progress || 0}%`;
-  return 'Check for updates';
-}
-
-function refreshUpdateDialog() {
-  const dialog = document.getElementById('update-dialog');
-  if (!dialog) return;
-  const status = state.update || {};
-  const shouldShow = ['available', 'downloading', 'downloaded'].includes(status.status)
-    && (status.status === 'downloading' || status.availableVersion !== dismissedUpdateVersion);
-  const wasHidden = dialog.hidden;
-  dialog.hidden = !shouldShow;
-  if (!shouldShow) return;
-  const title = document.getElementById('update-dialog-title');
-  const message = document.getElementById('update-dialog-message');
-  const version = document.getElementById('update-dialog-version');
-  const progress = dialog.querySelector('.update-dialog-progress');
-  const progressBar = progress.querySelector('span');
-  const dismiss = dialog.querySelector('[data-action="dismiss-update"]');
-  const install = dialog.querySelector('[data-action="install-update"]');
-  if (status.status === 'available') {
-    title.textContent = 'A new version is available';
-    message.textContent = 'Update directly from the official Minova Cinema GitHub release. Your Plex connection and preferences stay in place.';
-    install.textContent = 'Update'; install.disabled = false; dismiss.hidden = false; progress.hidden = true;
-  } else if (status.status === 'downloading') {
-    title.textContent = 'Updating Minova Cinema';
-    message.textContent = 'The update is downloading securely. The app will restart automatically when it is ready.';
-    install.textContent = `Downloading ${status.progress || 0}%`; install.disabled = true; dismiss.hidden = true; progress.hidden = false;
-    progressBar.style.width = `${status.progress || 0}%`;
-  } else {
-    title.textContent = 'Update ready to install';
-    message.textContent = 'Restart Minova Cinema to finish installing the update.';
-    install.textContent = 'Update & restart'; install.disabled = false; dismiss.hidden = false; progress.hidden = true;
-  }
-  version.textContent = `Version ${status.availableVersion || '—'} · currently ${status.currentVersion || '—'}`;
-  if (wasHidden) setTimeout(() => install.focus(), 0);
-}
-
-function refreshUpdateCard() {
-  const card = document.querySelector('.update-card');
-  if (!card) return;
-  const status = state.update || {};
-  const message = card.querySelector('[data-update-message]');
-  const version = card.querySelector('[data-update-version]');
-  const progress = card.querySelector('.update-progress');
-  const progressBar = card.querySelector('.update-progress span');
-  const check = card.querySelector('[data-action="check-update"]');
-  const install = card.querySelector('[data-action="install-update"]');
-  if (message) message.textContent = status.message || 'Automatic update checks are enabled.';
-  if (version) version.textContent = `Installed version ${status.currentVersion || '—'} · Updates from GitHub Releases`;
-  if (progress) progress.hidden = status.status !== 'downloading';
-  if (progressBar) progressBar.style.width = `${status.progress || 0}%`;
-  if (check) {
-    check.textContent = updateButtonLabel();
-    check.disabled = ['checking', 'downloading'].includes(status.status);
-  }
-  if (install) {
-    install.hidden = !['available', 'downloaded'].includes(status.status);
-    install.textContent = status.status === 'available' ? 'Update now' : 'Install and restart';
-  }
 }
 
 function logoMarkup(size = 'full') {
@@ -533,12 +469,7 @@ function settingsPage() {
         <label class="field"><span>Interface</span><select id="ui-mode"><option value="stable" ${state.config.uiMode === 'experimental' ? '' : 'selected'}>Stable UI</option><option value="experimental" ${state.config.uiMode === 'experimental' ? 'selected' : ''}>Experimental UI</option></select></label>
         <button class="primary settings-button" data-action="switch-ui">Apply and switch</button>
       </section>
-      <section class="settings-card update-card"><div class="settings-card-head"><span class="settings-icon">↻</span><div><span class="settings-kicker">Application</span><h2>Automatic updates</h2></div></div>
-        <p data-update-message>${esc(state.update?.message || 'Automatic update checks are enabled.')}</p>
-        <div class="update-progress" ${state.update?.status === 'downloading' ? '' : 'hidden'}><span style="width:${Number(state.update?.progress || 0)}%"></span></div>
-        <div class="settings-actions"><button class="secondary settings-button" data-action="check-update" ${['checking','downloading'].includes(state.update?.status) ? 'disabled' : ''}>${esc(updateButtonLabel())}</button><button class="primary settings-button" data-action="install-update" ${state.update?.status === 'downloaded' ? '' : 'hidden'}>Install and restart</button></div>
-        <small class="update-version" data-update-version>Installed version ${esc(state.update?.currentVersion || '—')} · Updates from GitHub Releases</small>
-      </section>
+      ${upgradeView.settingsCard()}
       <section class="settings-card browsing-card"><div class="settings-card-head"><span class="settings-icon">A–Z</span><div><span class="settings-kicker">Library</span><h2>Grid organization</h2></div></div>
         <p>Keep one compact alphabetical grid, or separate every letter into its own labeled section. Letter keys and the A–Z index work in both modes.</p>
         <label class="field"><span>Alphabetical layout</span><select id="grid-organization"><option value="continuous" ${state.config.splitAlphabetical ? '' : 'selected'}>Continuous grid</option><option value="sections" ${state.config.splitAlphabetical ? 'selected' : ''}>Separate A–Z sections</option></select></label>
@@ -643,9 +574,9 @@ const browsePosition = createBrowsePosition(appRoot, state);
 function render() {
   browsePosition.capture();
   continueWatchingMenu.close();
-  if (!state.config) { appRoot.innerHTML = loading('Starting Minova Cinema…'); refreshUpdateDialog(); return; }
-  if (!state.config.connected && !state.config.demoMode) { appRoot.innerHTML = onboarding(); bindPage(); refreshUpdateDialog(); return; }
-  if (state.loading) { appRoot.innerHTML = loading(); refreshUpdateDialog(); return; }
+  if (!state.config) { appRoot.innerHTML = loading('Starting Minova Cinema…'); upgradeView.refresh(); return; }
+  if (!state.config.connected && !state.config.demoMode) { appRoot.innerHTML = onboarding(); bindPage(); upgradeView.refresh(); return; }
+  if (state.loading) { appRoot.innerHTML = loading(); upgradeView.refresh(); return; }
   if (state.route.type === 'settings') appRoot.innerHTML = settingsPage();
   else if (state.route.type === 'detail') appRoot.innerHTML = detailPage(state.route.item, state.route.children || [], state.route.seriesPlayback || null);
   else if (state.route.type === 'person') appRoot.innerHTML = personPage(state.route.profile);
@@ -655,7 +586,7 @@ function render() {
   else appRoot.innerHTML = browsePage();
   bindPage();
   browsePosition.restore();
-  refreshUpdateDialog();
+  upgradeView.refresh();
   scheduleNextEpisode(state.route, play);
 }
 
@@ -1019,12 +950,10 @@ async function loadCatalog() {
     else if (state.config.captureView === 'collections') state.tab = 'collections';
     else if (['settings', 'update-dialog'].includes(state.config.captureView)) state.route = { type: 'settings' };
     else if (state.config.captureView === 'detail') state.route = { type: 'detail', item: state.catalog.movies[0] || state.catalog.shows[0], children: [] };
-    if (state.config.demoMode && state.config.captureView === 'update-dialog') {
-      state.update = { status: 'available', currentVersion: '1.0.3', availableVersion: '1.0.4', progress: 0, message: 'Minova Cinema 1.0.4 is available.' };
-    }
     render();
   } catch (error) {
     state.loading = false; state.error = errorMessage(error);
+    upgradeView.refresh();
     appRoot.innerHTML = `<div class="screen onboarding"><div class="connect-card">${logoMarkup()}<h1>Couldn’t load Plex</h1><p class="error">${esc(state.error)}</p><div class="actions"><button class="primary" data-action="retry">Try again</button><button class="secondary" data-action="settings">Connection settings</button></div></div></div>`;
   }
 }
@@ -1188,24 +1117,8 @@ document.addEventListener('click', async (event) => {
   else if (action === 'alpha-jump') jumpToLetter(target.dataset.letter);
   else if (action === 'sync') await syncCatalog(target);
   else if (action === 'restore-continue-watching') await restoreHiddenTitles(state, render, showToast);
-  else if (action === 'check-update') {
-    try {
-      state.update = await window.minova.updates.check();
-      refreshUpdateCard();
-    } catch (error) { showToast(errorMessage(error)); }
-  }
-  else if (action === 'install-update') {
-    dismissedUpdateVersion = null;
-    try {
-      const update = await window.minova.updates.install();
-      if (update) state.update = update;
-      refreshUpdateCard(); refreshUpdateDialog();
-    }
-    catch (error) { showToast(errorMessage(error)); }
-  }
-  else if (action === 'dismiss-update') {
-    dismissedUpdateVersion = state.update?.availableVersion || null;
-    refreshUpdateDialog();
+  else if (['review-update', 'install-update', 'stay-electron', 'dismiss-update'].includes(action)) {
+    await upgradeView.choose(action);
   }
   else if (action === 'toggle-token') {
     const token = document.getElementById('token');
@@ -1271,16 +1184,7 @@ function focusSpatial(direction) {
 }
 
 document.addEventListener('keydown', (event) => {
-  const updateDialog = document.getElementById('update-dialog');
-  if (updateDialog && !updateDialog.hidden) {
-    const controls = [...updateDialog.querySelectorAll('button:not([hidden]):not([disabled])')];
-    const index = controls.indexOf(document.activeElement);
-    if (event.key === 'Escape' || event.key === 'Backspace') {
-      event.preventDefault(); updateDialog.querySelector('[data-action="dismiss-update"]:not([hidden])')?.click(); return;
-    }
-    if (['ArrowLeft', 'ArrowUp'].includes(event.key)) { event.preventDefault(); controls[Math.max(0, index - 1)]?.focus(); return; }
-    if (['ArrowRight', 'ArrowDown'].includes(event.key)) { event.preventDefault(); controls[Math.min(controls.length - 1, Math.max(0, index + 1))]?.focus(); return; }
-  }
+  if (upgradeView.handleKey(event)) return;
   const editing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
   if (!editing && ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' || (!event.ctrlKey && !event.metaKey && event.key === '/'))) {
     event.preventDefault();
@@ -1339,16 +1243,6 @@ window.minova.nativePlayer.onHandoffCompleted((payload) => {
   const position = Math.max(0, Number(payload?.position) || 0);
   showToast(`Position saved at ${formatClock(position)}. Continue from Plex on your other device.`);
   syncCatalog(null, { silent: true }).then(() => render());
-});
-
-window.minova.updates.onState((update) => {
-  const previousStatus = state.update?.status;
-  state.update = update;
-  refreshUpdateCard();
-  refreshUpdateDialog();
-  if (update.status === 'downloaded' && previousStatus !== 'downloaded') {
-    showToast(`Minova Cinema ${update.availableVersion} is ready to install.`);
-  }
 });
 
 async function boot() {
@@ -1522,17 +1416,9 @@ window.__runMinovaQa = async function runMinovaQa() {
 
   document.querySelector('[data-action="settings"]').click(); await wait(140);
   check('Settings receives focus on its header control', document.activeElement?.dataset?.action === 'settings', activeLabel());
-  check('Settings includes the combined dashboard with offline artwork, interface, browsing, and automatic updates', document.querySelectorAll('.settings-grid .settings-card').length === 8 && Boolean(document.querySelector('[data-action="check-update"]')) && Boolean(document.getElementById('artwork-cache')) && Boolean(document.getElementById('grid-organization')) && Boolean(document.getElementById('ui-mode')), document.querySelectorAll('.settings-grid .settings-card').length);
+  check('Settings includes the combined dashboard with offline artwork, interface, browsing, and upgrade options', document.querySelectorAll('.settings-grid .settings-card').length === 8 && Boolean(document.querySelector('[data-action="review-update"]')) && Boolean(document.getElementById('artwork-cache')) && Boolean(document.getElementById('grid-organization')) && Boolean(document.getElementById('ui-mode')), document.querySelectorAll('.settings-grid .settings-card').length);
   check('Settings dashboard uses two columns', getComputedStyle(document.querySelector('.settings-grid')).gridTemplateColumns.split(' ').length === 2, getComputedStyle(document.querySelector('.settings-grid')).gridTemplateColumns);
-  const previousUpdate = state.update;
-  dismissedUpdateVersion = null;
-  state.update = { status: 'available', currentVersion: '1.0.3', availableVersion: '1.0.4', progress: 0, message: 'Minova Cinema 1.0.4 is available.' };
-  refreshUpdateDialog();
-  check('GitHub update opens the branded in-app dialog', !document.getElementById('update-dialog').hidden, document.getElementById('update-dialog-title').textContent);
-  check('Update dialog offers Update and Not now', Boolean(document.querySelector('#update-dialog [data-action="install-update"]')) && Boolean(document.querySelector('#update-dialog [data-action="dismiss-update"]')), document.querySelector('.update-dialog-actions')?.textContent.trim());
-  document.querySelector('#update-dialog [data-action="dismiss-update"]')?.click(); await wait();
-  check('Not now dismisses the update without leaving Settings', document.getElementById('update-dialog').hidden && state.route.type === 'settings', state.route.type);
-  state.update = previousUpdate; dismissedUpdateVersion = null; refreshUpdateDialog(); refreshUpdateCard();
+  if (state.config.demoMode) await checkUpgradeView(check, wait);
   await press('ArrowDown');
   check('Down enters playback quality', document.activeElement?.id === 'quality', activeLabel());
   const previousQuality = document.activeElement?.value;

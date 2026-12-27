@@ -29,7 +29,13 @@ else {
 $effectiveMode = if ($Mode -eq 'Updater') { 'Update' } else { $effectiveMode }
 $primaryLabel = if ($effectiveMode -eq 'Fresh') { 'Install Minova Cinema' } else { 'Update Minova Cinema' }
 $completeLabel = if ($effectiveMode -eq 'Fresh') { 'Minova Cinema is ready' } else { "You're now up to date" }
-$process = Start-Process -FilePath $installer -ArgumentList $arguments -PassThru
+$migration = $effectiveMode -eq 'Update' -and (Get-Item -LiteralPath $installer).VersionInfo.ProductMajorPart -ge 2
+if ($migration) {
+    # Simulate the final Electron release even on a workstation already running Rust.
+    $arguments += '/fromElectron'
+    $primaryLabel = 'Switch to Rust'
+}
+$process = Start-Process -FilePath $installer -ArgumentList $arguments -PassThru -WindowStyle Hidden
 try {
     $handle = [IntPtr]::Zero
     for ($attempt = 0; $attempt -lt 100; $attempt++) {
@@ -40,6 +46,10 @@ try {
     }
     if ($handle -eq [IntPtr]::Zero) { throw 'Custom installer window was not found.' }
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+    if ($migration) {
+        $keep = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Keep Electron')
+        if (-not $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $keep)) { throw "Missing Keep Electron choice." }
+    }
     $name = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $primaryLabel)
     $type = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
     $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.AndCondition($name, $type)))

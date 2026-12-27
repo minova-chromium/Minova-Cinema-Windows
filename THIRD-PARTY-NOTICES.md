@@ -8,8 +8,9 @@ Minova Cinema Desktop bundles `libmpv-2.dll` for native Windows video decoding a
 - Source: https://github.com/mpv-player/mpv
 - Windows build: https://github.com/zhongfly/mpv-winbuild
 - Pinned build: `2026-09-20-e76a35ec95`, x86-64
-- Archive SHA-256: `E09EC2F5D68C5E84C0EE8131650E02313361BE2D30D3BD1E02A1C7DB4735B0F8`
-- Bundled executable SHA-256: `00DBC8D366979660EDA0B174CFC2BD596B59A096D91668D6EC6FB23BF77BF72C`
+- Archive SHA-256: `5B4DE3EBB3717BBA282668BBA5A00E2435B42EB7E51381045A61665B308EE90A`
+- Bundled DLL SHA-256: `B9BE86FE134546D5897D83AC21ABDD12FF38F7C373D517CB24A769FB5415839D`
+- [Runtime notices and source links](https://github.com/minova-chromium/Minova-Cinema-Windows/blob/v2.0.0/rust/THIRD-PARTY-NOTICES.md)
 
 The bundled build and Minova Cinema Desktop are distributed under GPL-compatible terms. Source and build instructions are available at the links above.
 
@@ -25,7 +26,7 @@ High and Ultra picture modes include ArtCNN GLSL shaders executed by mpv's nativ
 
 ## electron-updater
 
-Minova Cinema Desktop uses `electron-updater` to retrieve checksum-verified update metadata and release assets from the official GitHub repository.
+Earlier versions use `electron-updater` to retrieve update metadata. Electron 1.1.6 checks the user-approved Rust installer against a fixed SHA-256.
 
 - Project: https://github.com/electron-userland/electron-builder
 - Package: `electron-updater` 6.6.2

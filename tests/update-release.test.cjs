@@ -41,13 +41,15 @@ test('release metadata sends automatic updates through the branded setup UI', ()
   }
 });
 
-test('desktop updater and custom bootstrapper agree on the branded update contract', () => {
+test('existing installs get the final Electron setup while 1.1.6 never runs the ordinary updater', () => {
   const main = fs.readFileSync(path.join(root, 'src', 'main.cjs'), 'utf8');
   const bootstrapper = fs.readFileSync(path.join(root, 'installer', 'MinovaCinemaBootstrapper.cs'), 'utf8');
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-  assert.match(main, /disableDifferentialDownload\s*=\s*true/);
-  assert.match(main, /quitAndInstall\(false, true\)/);
+  assert.doesNotMatch(main, /electron-updater|autoUpdater|quitAndInstall/);
+  assert.match(main, /createUpgrade\(\{/);
+  assert.match(main, /event.senderFrame !== mainWindow.webContents.mainFrame/);
+  assert.match(main, /app.isPackaged && !demoMode && !qaMode/);
   assert.match(bootstrapper, /"--updated"/);
   assert.match(packageJson.scripts.dist, /installer:custom.*installer:metadata/);
 });

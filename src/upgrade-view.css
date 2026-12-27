@@ -1,0 +1,43 @@
+.update-dialog {
+  position: fixed;
+  inset: 36px 0 0;
+  z-index: 2800;
+  display: grid;
+  padding: 22px;
+  place-items: center;
+  background: rgba(2, 6, 10, .78);
+  backdrop-filter: blur(15px);
+}
+.update-dialog[hidden], .update-dialog [hidden] { display: none; }
+.update-dialog-card {
+  width: min(618px, 100%);
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  padding: clamp(20px, 4vh, 32px);
+  border: 1px solid rgba(119, 162, 193, .3);
+  border-radius: 20px;
+  background: radial-gradient(ellipse at 98% 0, #113143, transparent 48%), linear-gradient(155deg, #121d29, #0b1119);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, .6);
+}
+.update-dialog-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; color: var(--white); font-size: 13px; font-weight: 800; letter-spacing: .1em; }
+.update-dialog-brand img { width: 30px; height: 30px; }
+.update-dialog-kicker { color: var(--cyan); font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.update-dialog h2 { margin: 8px 0 14px; font-size: 29px; line-height: 1.15; letter-spacing: -.6px; }
+.update-dialog p { margin: 10px 0 0; color: #c4d2df; font-size: 15px; line-height: 1.47; }
+.update-dialog strong { color: var(--white); font-weight: 650; }
+.upgrade-support { padding: 16px 18px; margin-top: 20px; border-radius: 12px; background: rgba(147, 177, 205, .08); }
+.upgrade-support p { margin-top: 5px; }
+.update-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 24px; }
+.update-dialog-actions button { padding: 0 19px; min-height: 46px; font-size: 15px; }
+.update-dialog-actions [data-action="stay-electron"] { margin-right: auto; }
+.update-dialog-actions [data-action="dismiss-update"] { background: transparent; }
+.update-dialog-actions [data-action="dismiss-update"]:hover { background: var(--raised); }
+.update-dialog button:disabled, .update-card button:disabled { cursor: default; opacity: .58; }
+.update-dialog progress { display: block; width: 100%; height: 10px; margin-top: 18px; accent-color: var(--cyan); }
+#upgrade-status { margin-top: 12px; color: var(--cyan); }
+#upgrade-status.failed { color: #ffa9ac; }
+.update-card .update-version { display: block; color: var(--muted); font-size: 13px; }
+@media (max-height: 700px) {
+  .update-dialog-brand { margin-bottom: 14px; }
+  .update-dialog-actions, .upgrade-support { margin-top: 15px; }
+}
