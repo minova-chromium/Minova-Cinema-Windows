@@ -30,7 +30,7 @@ try {
     if ($LASTEXITCODE) {throw 'Failed to build Rust installer payload.'}
     $core = Join-Path $out "Minova-Cinema-Desktop-$version-Update.exe"
     if (!(Test-Path -LiteralPath $core)) {throw 'NSIS output version mismatch.'}
-    & "$PSScriptRoot\Build-CustomInstaller.ps1" -Version $version -CoreSetup $core -OutputDirectory $out
+    & "$PSScriptRoot\Build-CustomInstaller.ps1" -Version $version -CoreSetup $core -OutputDirectory $out -PayloadDirectory $stage
     # Never use the Rust core installer in the legacy Electron feed.
     $metadata = Join-Path $out 'latest.yml'
     if (Test-Path -LiteralPath $metadata) { Remove-Item -LiteralPath $metadata }

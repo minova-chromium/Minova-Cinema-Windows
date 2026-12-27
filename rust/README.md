@@ -1,4 +1,4 @@
-# Minova Cinema 2.0.0 for Windows
+# Minova Cinema 2.0.1 for Windows
 
 A native Windows x64 Plex client built with Rust, egui and libmpv. [Download the Windows installer](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/latest). Setup uses the same Windows application ID and replaces Electron only after confirmation. The Rust edition has its own settings. Sign in with the same Plex account for server history and Continue Watching. Earlier Rust preview profiles are supported.
 

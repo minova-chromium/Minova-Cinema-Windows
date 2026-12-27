@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -57,7 +58,7 @@ namespace Minova.Cinema.Bootstrapper
                 // An in-place engine change always requires an interactive choice.
                 if (options.SwitchingToRust && !options.TestMode) { Environment.ExitCode = 1; return; }
                 try { BootstrapperEngine.Install(options, null); }
-                catch (Exception error) { BootstrapperEngine.WriteLog(error); Environment.ExitCode = 1; }
+                catch { Environment.ExitCode = 1; }
                 return;
             }
 
@@ -119,6 +120,7 @@ namespace Minova.Cinema.Bootstrapper
         internal string SetupFileName = "Minova-Cinema-Core.exe";
         internal string SetupSha256 = "";
         internal long SetupBytes;
+        internal readonly Dictionary<string, string> Payload = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         internal static ReleaseInfo Load()
         {
@@ -139,6 +141,12 @@ namespace Minova.Cinema.Bootstrapper
                         else if (key == "setupFileName") result.SetupFileName = value;
                         else if (key == "setupSha256") result.SetupSha256 = value;
                         else if (key == "setupBytes") long.TryParse(value, out result.SetupBytes);
+                        else if (key == "file")
+                        {
+                            int split = value.IndexOf('|');
+                            if (split != 64) throw new InvalidDataException("Invalid package manifest.");
+                            result.Payload.Add(value.Substring(split + 1), value.Substring(0, split));
+                        }
                     }
                 }
             }
@@ -157,10 +165,11 @@ namespace Minova.Cinema.Bootstrapper
             Version = String.IsNullOrWhiteSpace(version) ? "Installed" : version;
         }
 
-        private const string AppKey = @"Software\5a97384b-a65f-520d-b1b6-0fe6fca644df";
+        internal const string AppId = "5a97384b-a65f-520d-b1b6-0fe6fca644df";
+        private const string AppKey = @"Software\" + AppId;
         internal static ExistingInstall Detect()
         {
-            const string uninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\5a97384b-a65f-520d-b1b6-0fe6fca644df";
+            const string uninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + AppId;
             ExistingInstall found = ReadRegistry(Registry.CurrentUser, uninstallKey);
             if (found == null) found = ReadRegistry(Registry.LocalMachine, uninstallKey);
             if (found != null) return found;
@@ -209,6 +218,77 @@ namespace Minova.Cinema.Bootstrapper
 
         internal static void Install(InstallerOptions options, Action<InstallProgress> report)
         {
+            try
+            {
+                if (options.TestMode) { RunPackage(options, report); return; }
+                // NSIS takes its own AppId mutex. Serialize the wrappers separately,
+                // including a silent updater racing the interactive setup window.
+                using (Mutex gate = new Mutex(false, @"Local\Minova.Setup." + ExistingInstall.AppId))
+                {
+                    AcquireSetupLock(gate, report);
+                    try
+                    {
+                        WaitForInstaller(report);
+                        ExistingInstall current = ExistingInstall.Detect();
+                        string destination = NormalizeDirectory(options.InstallDirectory);
+                        // A different release may have finished while the user
+                        // was reading the prompt. Never change their selection.
+                        if (current != null && (options.Mode == InstallMode.Fresh ||
+                            !String.Equals(current.Directory, destination, StringComparison.OrdinalIgnoreCase) ||
+                            (current.Version != options.InstalledVersion && current.Version != Release.Version)))
+                            throw new InvalidOperationException("Your installed version changed. Close setup and reopen it to review the update.");
+                        if (options.Mode == InstallMode.Update && (options.ForceUpdate || options.InstalledVersion != Release.Version)
+                            && IsInstalled(destination))
+                        {
+                            Report(report, "You are now up to date", 100);
+                            return;
+                        }
+                        RunPackage(options, report);
+                    }
+                    finally { gate.ReleaseMutex(); }
+                }
+            }
+            catch (Exception error) { WriteLog(error); throw; }
+        }
+
+        private const string SetupBusy = "Another Minova Cinema setup is still running. Let it finish first.";
+
+        private static void AcquireSetupLock(Mutex gate, Action<InstallProgress> report)
+        {
+            try
+            {
+                if (gate.WaitOne(0)) return;
+                Report(report, "Waiting for the other setup to finish", 2);
+                if (!gate.WaitOne(TimeSpan.FromMinutes(2))) throw new InvalidOperationException(SetupBusy);
+            }
+            // Windows granted us the lock after a previous wrapper exited.
+            catch (AbandonedMutexException) { }
+        }
+
+        // Older wrappers do not take our lock. Never hold the NSIS mutex open
+        // while waiting, since NSIS detects a second installer by its existence.
+        private static bool InstallerRunning()
+        {
+            Mutex active;
+            if (!Mutex.TryOpenExisting(ExistingInstall.AppId, out active)) return false;
+            active.Dispose();
+            return true;
+        }
+
+        private static void WaitForInstaller(Action<InstallProgress> report)
+        {
+            if (!InstallerRunning()) return;
+            Report(report, "Waiting for the other setup to finish", 2);
+            Stopwatch timer = Stopwatch.StartNew();
+            while (InstallerRunning())
+            {
+                if (timer.Elapsed.TotalSeconds >= 120) throw new InvalidOperationException(SetupBusy);
+                Thread.Sleep(350);
+            }
+        }
+
+        private static void RunPackage(InstallerOptions options, Action<InstallProgress> report)
+        {
             string destination = NormalizeDirectory(options.InstallDirectory);
             EnsureFreeSpace(destination);
             string temporaryRoot = Path.Combine(Path.GetTempPath(), "MinovaCinemaSetup", Release.Version, Guid.NewGuid().ToString("N"));
@@ -238,16 +318,12 @@ namespace Minova.Cinema.Bootstrapper
                         percentage = Math.Min(88, percentage + Math.Max(1, (94 - percentage) / 14));
                         Report(report, ProgressMessage(options.Mode, percentage), percentage);
                     }
-                    if (process.ExitCode != 0)
-                        throw new InvalidOperationException("Minova Cinema Setup stopped with installer code " + process.ExitCode + ".");
+                    CheckResult(process.ExitCode, options, destination, report);
                 }
 
-                Report(report, "Checking the installation", 92);
                 if (!options.StartMenuShortcut) RemoveStartMenuShortcut();
-                Validate(destination);
                 Report(report, options.Mode == InstallMode.Update ? "You are now up to date" : "Minova Cinema is ready", 100);
             }
-            catch (Exception error) { WriteLog(error); throw; }
             finally { TryDelete(temporaryRoot); }
         }
 
@@ -291,13 +367,15 @@ namespace Minova.Cinema.Bootstrapper
         {
             FileInfo file = new FileInfo(path);
             if (Release.SetupBytes > 0 && file.Length != Release.SetupBytes) throw new InvalidDataException("The setup package size is invalid.");
+            if (!MatchesHash(path, Release.SetupSha256))
+                throw new InvalidDataException("The setup package failed its security check.");
+        }
+
+        private static bool MatchesHash(string path, string expected)
+        {
             using (SHA256 sha = SHA256.Create())
             using (FileStream stream = File.OpenRead(path))
-            {
-                string actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-                if (!String.IsNullOrWhiteSpace(Release.SetupSha256) && !String.Equals(actual, Release.SetupSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The setup package failed its security check.");
-            }
+                return String.Equals(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""), expected, StringComparison.OrdinalIgnoreCase);
         }
 
         private static void Simulate(InstallerOptions options, Action<InstallProgress> report)
@@ -333,10 +411,44 @@ namespace Minova.Cinema.Bootstrapper
             if (drive.AvailableFreeSpace < required) throw new IOException("There is not enough free space to install Minova Cinema.");
         }
 
-        private static void Validate(string destination)
+        private static bool IsInstalled(string destination)
         {
-            if (!File.Exists(Path.Combine(destination, "Minova Cinema.exe")))
-                throw new FileNotFoundException("Setup finished, but Minova Cinema could not be found.");
+            ExistingInstall current = ExistingInstall.Detect();
+            if (current == null || current.Version != Release.Version ||
+                !String.Equals(current.Directory, destination, StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(Path.Combine(destination, "Uninstall Minova Cinema.exe")) ||
+                !Release.Payload.ContainsKey("Minova Cinema.exe")) return false;
+            try
+            {
+                foreach (KeyValuePair<string, string> item in Release.Payload)
+                    if (!MatchesHash(Path.Combine(destination, item.Key), item.Value)) return false;
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static void CheckResult(int code, InstallerOptions options, string destination, Action<InstallProgress> report)
+        {
+            if (code == 0)
+            {
+                Report(report, "Checking the installation", 92);
+                if (IsInstalled(destination)) return;
+                throw new InvalidDataException("Windows could not verify all Minova Cinema " + Release.Version + " files. Close Minova Cinema and try again.");
+            }
+            // Code 2 can also mean a real uninstall failure. Only recover if an
+            // upgrade actually finished, never just because an old exe exists.
+            if (code == 2 && options.Mode == InstallMode.Update && options.InstalledVersion != Release.Version)
+            {
+                Report(report, "Checking whether another update is finishing", 92);
+                Stopwatch timer = Stopwatch.StartNew();
+                do
+                {
+                    if (!InstallerRunning() && IsInstalled(destination)) return;
+                    Thread.Sleep(500);
+                } while (timer.Elapsed.TotalSeconds < 20);
+            }
+            throw new InvalidOperationException("Minova Cinema Setup stopped with installer code " + code + ". Close Minova Cinema and any other setup windows before trying again.");
         }
 
         private static void RemoveStartMenuShortcut()

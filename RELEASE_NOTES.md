@@ -1,3 +1,18 @@
+# Minova Cinema for Windows 2.0.1
+
+**[Download the Windows x64 installer](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.1/Minova-Cinema-Desktop-2.0.1-Setup.exe)**
+
+Setup now waits if another Minova update is running. This fixes a case where one window showed **installer code 2** while another copy finished the update. Setup checks the installed version, location and application files before reporting success.
+
+If you saw code 2, let setup finish and reopen Minova. If your expected version is already installed and working, you can skip reinstalling.
+
+### Updating from Electron
+
+- Older Electron clients receive the [corrected Electron 1.1.6 installer](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.1/Minova-Cinema-Electron-1.1.6-Setup.exe). The app inside is unchanged. Choose **Stay on Electron**, **Not now** or **Switch to Rust**. Electron 1.1.6 is the final Electron version and receives no further security fixes.
+- If you already have Electron 1.1.6, its built-in switch still downloads Rust 2.0.0. Use the Windows x64 link above to go directly to 2.0.1. Setup asks before replacing Electron. Sign in to the same Plex account and server to see your watch history.
+
+Both installers are unsigned. Windows may show an unknown publisher warning. [Checksums](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.1/SHA256SUMS.txt) · [Application source](https://github.com/minova-chromium/Minova-Cinema-Windows/tree/v2.0.1) · [Playback sources](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.1/Minova-Playback-Sources.zip)
+
 # Minova Cinema for Windows 2.0.0
 
 **[Download the Windows x64 installer](https://github.com/minova-chromium/Minova-Cinema-Windows/releases/download/v2.0.0/Minova-Cinema-Desktop-2.0.0-Setup.exe)**

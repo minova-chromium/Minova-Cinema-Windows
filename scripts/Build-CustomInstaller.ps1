@@ -2,7 +2,8 @@
 param(
     [string]$Version,
     [string]$CoreSetup,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$PayloadDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,14 @@ if ([string]::IsNullOrWhiteSpace($CoreSetup)) {
 $core = (Resolve-Path -LiteralPath $CoreSetup).Path
 $coreFile = Get-Item -LiteralPath $core
 $coreHash = Get-Sha256 $core
+if ([string]::IsNullOrWhiteSpace($PayloadDirectory)) {
+    $PayloadDirectory = Join-Path $coreFile.DirectoryName 'win-unpacked'
+}
+$payload = (Resolve-Path -LiteralPath $PayloadDirectory).Path.TrimEnd('\')
+$productVersion = (Get-Item -LiteralPath (Join-Path $payload 'Minova Cinema.exe')).VersionInfo.ProductVersion
+if ($productVersion -ne $Version -and $productVersion -ne "$Version.0") {
+    throw "Installer payload version $productVersion does not match $Version."
+}
 
 $build = Join-Path $output ".cinema-bootstrapper-$Version"
 if (Test-Path -LiteralPath $build) {
@@ -76,7 +85,12 @@ foreach ($required in @($compiler, $source, $sourceIcon, $sourceLogo, $sourceSym
     "setupFileName=$($coreFile.Name)"
     "setupBytes=$($coreFile.Length)"
     "setupSha256=$coreHash"
-) | Set-Content -LiteralPath $metadata -Encoding ASCII
+    # Verify the installed files, including the player, before offering to launch.
+    Get-ChildItem -LiteralPath $payload -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+        $relative = $_.FullName.Substring($payload.Length + 1)
+        "file=$(Get-Sha256 $_.FullName)|$relative"
+    }
+) | Set-Content -LiteralPath $metadata -Encoding UTF8
 
 $numericVersion = ($Version -split '-', 2)[0]
 $versionParts = @($numericVersion.Split('.') | ForEach-Object { [int]$_ })
