@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('minova', {
     start: (key, quality, restart) => ipcRenderer.invoke('native-player:start', { key, quality, restart }),
     stop: () => ipcRenderer.invoke('native-player:close'),
     onClosed: (callback) => ipcRenderer.on('native-player:closed', (_event, payload) => callback(payload || { reason: 'closed' })),
+    onNext: (callback) => ipcRenderer.on('native-player:next', (_event, payload) => callback(payload)),
+    onSynced: (callback) => ipcRenderer.on('native-player:synced', (_event, payload) => callback(payload)),
     onHandoffCompleted: (callback) => ipcRenderer.on('native-player:handoff-complete', (_event, payload) => callback(payload)),
   },
   updates: {

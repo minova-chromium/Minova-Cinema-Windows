@@ -17,6 +17,7 @@ let mainWindow;
 let playerOverlay;
 let nativePlayer;
 let closingPlayerOverlay = false;
+let playbackSequence = 0;
 let miniPlayerRestoreState = null;
 let miniPlayerPinned = false;
 let activeClient;
@@ -716,6 +717,9 @@ function registerIpc() {
     if (!nativePlayer) throw new Error('The native player is not active.');
     const player = nativePlayer;
     const state = await player.execute(action, value);
+    if (action === 'audio-output' && player === nativePlayer) {
+      writeStored({ ...readStored(), audioDevice: state.audioDevice });
+    }
     if (action === 'enhancement' || action === 'volume') {
       const stored = readStored();
       writeStored({ ...stored, enhancement: state.enhancement, volume: state.volume });
@@ -758,9 +762,9 @@ function registerIpc() {
   ipcMain.handle('window:mini-player-move', (_event, position) => moveMiniPlayer(position));
   ipcMain.handle('window:playback-resize', (_event, request) => resizePlaybackWindow(request));
   ipcMain.handle('window:playback-move', (_event, position) => movePlaybackWindow(position));
-  ipcMain.handle('window:fullscreen', async () => {
+  ipcMain.handle('window:fullscreen', () => {
     if (!mainWindow) return false;
-    if (miniPlayerRestoreState) await setMiniPlayer(false);
+    if (miniPlayerRestoreState) setMiniPlayer(false);
     mainWindow.setFullScreen(!mainWindow.isFullScreen());
     return mainWindow.isFullScreen();
   });
@@ -852,7 +856,7 @@ function movePlaybackWindow(position = {}) {
   return windowModeState();
 }
 
-async function setMiniPlayer(enabled) {
+function setMiniPlayer(enabled) {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   if (enabled === Boolean(miniPlayerRestoreState)) return enabled;
   if (enabled) {
@@ -891,7 +895,7 @@ async function setMiniPlayer(enabled) {
 }
 
 function syncPlayerOverlay() {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   const hidden = mainWindow.isMinimized() || !mainWindow.isVisible();
   const bounds = mainWindow.getBounds();
   nativePlayer?.syncVideoBounds(mainWindow.getContentBounds(), !hidden);
@@ -928,13 +932,19 @@ function createPlayerOverlay() {
   });
   playerOverlay.removeMenu();
   playerOverlay.loadFile(path.join(__dirname, 'player-overlay.html'));
-  playerOverlay.once('ready-to-show', () => { syncPlayerOverlay(); publishWindowMode(); playerOverlay.focus(); });
+  const overlay = playerOverlay;
+  overlay.once('ready-to-show', () => {
+    if (overlay !== playerOverlay || overlay.isDestroyed()) return;
+    syncPlayerOverlay();
+    publishWindowMode();
+    if (overlay.isVisible()) overlay.focus();
+  });
   playerOverlay.on('close', (event) => {
     if (closingPlayerOverlay || !nativePlayer) return;
     event.preventDefault();
     closeNativePlayback(true).catch(() => {});
   });
-  playerOverlay.on('closed', () => { playerOverlay = null; });
+  overlay.on('closed', () => { if (overlay === playerOverlay) playerOverlay = null; });
   return playerOverlay;
 }
 
@@ -961,6 +971,7 @@ async function startNativePlayback(key, quality = 'original', restart = false) {
     directPlay: preferDirect,
     transcodeQuality: ({ '4k': '4K', '720': '720p', '480': '480p' })[quality] || '1080p',
     trackPreferences: stored.trackPreferencesByShow?.[trackKey],
+    audioDevice: stored.audioDevice,
     enhancement: stored.enhancement || 'balanced',
     shadowDetail: stored.shadowDetailByMedia?.[playbackPreferenceKey(item)] || 'off',
     volume: Number.isFinite(stored.volume) ? stored.volume : 100,
@@ -982,23 +993,28 @@ async function startNativePlayback(key, quality = 'original', restart = false) {
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('native-player:notice', message);
   });
   const playbackPlayer = nativePlayer;
-  nativePlayer.on('ended', async (completion = {}) => {
+  const sequence = ++playbackSequence;
+  nativePlayer.on('ended', async ({ synced, nextEpisode, nextLookup }) => {
     if (nativePlayer !== playbackPlayer) return;
     const autoplayEnabled = readStored().autoplayNextEpisode !== false;
-    const nextEpisode = item.kind === 'episode'
-      ? await client.nextEpisode(item).catch(() => null)
-      : null;
+    const pending = Boolean(nextLookup && nextEpisode === undefined);
+    const completed = {
+      ratingKey: item.ratingKey,
+      kind: item.kind,
+      grandparentRatingKey: item.grandparentRatingKey || null,
+    };
     await closeNativePlayback(true, {
-      reason: 'ended',
-      completed: {
-        ratingKey: item.ratingKey,
-        kind: item.kind,
-        grandparentRatingKey: item.grandparentRatingKey || null,
-      },
-      watchedSynced: completion.watchedSynced === true,
+      reason: 'ended', sequence, pending, completed,
       nextEpisode,
       autoplayEnabled,
-    }).catch(() => {});
+    });
+    const notify = (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+      }
+    };
+    if (pending) nextLookup.then((episode) => notify('native-player:next', { sequence, episode }));
+    synced.then((watched) => notify('native-player:synced', { watched, completed }));
   });
   try {
     await nativePlayer.start();
@@ -1014,17 +1030,31 @@ async function startNativePlayback(key, quality = 'original', restart = false) {
 }
 
 async function closeNativePlayback(notifyRenderer, payload = { reason: 'closed' }) {
-  if (miniPlayerRestoreState && mainWindow && !mainWindow.isDestroyed()) await setMiniPlayer(false);
   const player = nativePlayer;
   nativePlayer = null;
-  if (player) await player.close().catch(() => {});
+  const restoreFocus = playerOverlay?.isFocused() || (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused());
+  if (miniPlayerRestoreState && mainWindow && !mainWindow.isDestroyed()) setMiniPlayer(false);
+  const closing = player?.close().catch(() => {});
   if (playerOverlay && !playerOverlay.isDestroyed()) {
     closingPlayerOverlay = true;
     playerOverlay.destroy();
     closingPlayerOverlay = false;
     playerOverlay = null;
   }
-  if (notifyRenderer && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('native-player:closed', payload);
+  if (notifyRenderer && player && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('native-player:closed', payload);
+    if (restoreFocus && !mainWindow.isMinimized()) {
+      mainWindow.focus();
+      mainWindow.webContents.focus();
+    }
+    // The child HWND can disappear after Chromium already painted Next Up.
+    const repaint = () => {
+      if (!nativePlayer && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.invalidate();
+    };
+    repaint();
+    if (player.process?.exitCode === null) player.process.once('exit', repaint);
+  }
+  await closing;
   return true;
 }
 
@@ -1308,7 +1338,7 @@ async function runNativePlayerQa() {
     syncPlayerOverlay();
     await new Promise((resolve) => setTimeout(resolve, 120));
     const normalBounds = mainWindow.getNormalBounds();
-    const miniEnabled = await setMiniPlayer(true);
+    const miniEnabled = setMiniPlayer(true);
     await new Promise((resolve) => setTimeout(resolve, 180));
     const miniBounds = mainWindow.getBounds();
     const miniAlwaysOnTop = mainWindow.isAlwaysOnTop();

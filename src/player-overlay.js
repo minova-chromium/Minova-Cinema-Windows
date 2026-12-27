@@ -131,7 +131,11 @@ function focusDirectional(key) {
 }
 
 function render(next) {
+  const previousOutputs = state.audioDevices;
+  const previousDevice = state.audioDevice;
   state = { ...state, ...next };
+  if (panel === 'audio' && (state.audioDevice !== previousDevice ||
+      JSON.stringify(previousOutputs) !== JSON.stringify(state.audioDevices))) renderAudioOutputs();
   title.textContent = state.title || 'Minova Cinema';
   const playbackMode = state.directPlay !== false ? 'Direct Play'
     : state.streamDecision === 'transcode' ? 'Plex Transcode'
@@ -179,6 +183,7 @@ function closePanel(restore = false) {
   panel = '';
   trackMenu.hidden = true;
   button('playback-info').setAttribute('aria-expanded', 'false');
+  button('audio').setAttribute('aria-expanded', 'false');
   if (restore && opener) button(opener)?.focus();
 }
 
@@ -188,6 +193,7 @@ function renderPlaybackInfo(mode, audio, subtitle) {
   const fps = state.frameRate > 0 ? `${Number(state.frameRate.toFixed(2))} fps` : '';
   const facts = [
     ['Playback', mode],
+    ['Audio output', state.audioDevices?.find((device) => device.name === state.audioDevice)?.description || 'Windows default'],
     ['Video stream', [resolution, video?.codec?.toUpperCase(), state.videoSignal, fps].filter(Boolean).join(' · ') || 'Waiting for stream details'],
     ['Audio track', [...new Set([audio?.title, audio?.language, audio?.codec?.toUpperCase(), audio?.channelLayout].filter(Boolean))].join(' · ') || 'Unavailable'],
     ['Subtitles', subtitle?.title || 'Off'],
@@ -215,6 +221,7 @@ function renderPlaybackInfo(mode, audio, subtitle) {
 function togglePlaybackInfo() {
   if (miniPlayer) return;
   if (panel === 'info') { closePanel(true); return; }
+  closePanel();
   panel = 'info';
   trackMenu.innerHTML = '<h3>Playback info</h3><dl class="playback-info"></dl><button type="button">Close</button>';
   trackMenu.querySelector('button').addEventListener('click', () => { closePanel(true); showControls(); });
@@ -248,13 +255,46 @@ async function handoff() {
   }
 }
 
+function renderAudioOutputs() {
+  const list = trackMenu.querySelector('.audio-outputs div');
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.device : null;
+  const outputs = state.audioDevices || [{ name: 'auto', description: 'Windows default' }];
+  list.replaceChildren(...outputs.map(({ name, description }) => {
+    const item = document.createElement('button');
+    item.textContent = description;
+    item.dataset.device = name;
+    const selected = name === (state.audioDevice || 'auto');
+    item.classList.toggle('selected', selected);
+    item.setAttribute('aria-pressed', String(selected));
+    item.addEventListener('click', async () => {
+      closePanel(true);
+      showControls();
+      try {
+        render(await window.nativePlayer.command('audio-output', name));
+        showNotice('Audio output · ' + description);
+      } catch {
+        showNotice('Could not switch audio. Choose another output.');
+      }
+    });
+    return item;
+  }));
+  if (focused) (Array.from(list.children).find((item) => item.dataset.device === focused) || list.firstElementChild)?.focus();
+}
+
 function showTracks(kind) {
+  if (panel === kind) { closePanel(true); showControls(); return; }
   closePanel();
   panel = kind;
   const isAudio = kind === 'audio';
   const tracks = (state.tracks || []).filter((track) => track.type === (isAudio ? 'audio' : 'sub'));
   const current = isAudio ? state.audioId : state.subtitleId;
   trackMenu.innerHTML = `<h3>${isAudio ? 'Audio tracks' : 'Subtitle tracks'}</h3>`;
+  if (isAudio) {
+    button('audio').setAttribute('aria-expanded', 'true');
+    trackMenu.insertAdjacentHTML('afterbegin', '<section class="audio-outputs"><h3>Audio output</h3><div></div></section>');
+    renderAudioOutputs();
+    window.nativePlayer.command('audio-outputs').then(render).catch(() => {});
+  }
   if (!isAudio) {
     const off = document.createElement('button');
     off.textContent = 'Off'; off.className = current == null || current === false ? 'selected' : '';
@@ -272,7 +312,7 @@ function showTracks(kind) {
     const empty = document.createElement('h3'); empty.textContent = `No ${kind} tracks reported by this stream`; trackMenu.appendChild(empty);
   }
   trackMenu.hidden = false;
-  trackMenu.querySelector('button')?.focus();
+  (trackMenu.querySelector('.audio-outputs .selected') || trackMenu.querySelector('button'))?.focus();
   showControls(true);
 }
 
@@ -308,6 +348,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'mini-player') window.nativePlayer.miniPlayer(!miniPlayer).then((enabled) => renderWindowMode({ miniPlayer: enabled, miniPlayerPinned: enabled }));
   else if (action === 'fullscreen') window.nativePlayer.fullscreen();
   else if (action === 'window-minimize') window.nativePlayer.minimize();
+  else if (action === 'window-close') window.nativePlayer.closeApp();
   else if (action === 'window-maximize') {
     window.nativePlayer.maximize().then(() => window.nativePlayer.miniPlayerState()).then(renderWindowMode);
   }
@@ -471,6 +512,14 @@ for (const eventName of ['pointerup', 'pointercancel']) {
 
 document.addEventListener('keydown', (event) => {
   if (!trackMenu.hidden && event.key === 'Escape') { event.preventDefault(); closePanel(true); showControls(); return; }
+  if (!trackMenu.hidden && event.key.startsWith('Arrow')) {
+    event.preventDefault();
+    const buttons = Array.from(trackMenu.querySelectorAll('button'));
+    const index = buttons.indexOf(document.activeElement);
+    if (event.key === 'ArrowUp') buttons[Math.max(0, index - 1)]?.focus();
+    if (event.key === 'ArrowDown') buttons[Math.min(buttons.length - 1, index + 1)]?.focus();
+    return;
+  }
   if (!trackMenu.hidden && ['Enter', ' '].includes(event.key) && trackMenu.contains(document.activeElement)) return;
   if (event.target.matches('input[type="range"]') && !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
   if (event.key === 'Escape' || event.key === 'Backspace') {
@@ -493,10 +542,13 @@ document.addEventListener('keydown', (event) => {
 
 for (const eventName of ['mousemove', 'pointerdown']) document.addEventListener(eventName, () => showControls());
 window.nativePlayer.onState(render);
-window.nativePlayer.onNotice((text) => {
+let noticeTimer;
+function showNotice(text) {
+  clearTimeout(noticeTimer);
   notice.textContent = text; notice.hidden = false; showControls();
-  setTimeout(() => { notice.hidden = true; }, 3200);
-});
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, 3200);
+}
+window.nativePlayer.onNotice(showNotice);
 window.nativePlayer.onWindowMode(renderWindowMode);
 Promise.all([window.nativePlayer.state(), window.nativePlayer.miniPlayerState()]).then(([initial, mode]) => {
   renderWindowMode(mode || {});

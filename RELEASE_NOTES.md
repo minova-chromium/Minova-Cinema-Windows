@@ -1,19 +1,17 @@
-# Minova Cinema Desktop 1.1.4
+# Minova Cinema Desktop 1.1.5
 
-This update adds playback details and seek previews, remembers episode track choices, and makes it easier to pick up where you left off while browsing.
+## What's new
 
-## Highlights
+- **Smoother episode transitions.** Minova prepares Next Up during playback and saves watch progress in the background. If Plex is slow, you can see that Minova is looking for the next episode and go back at any time. The countdown keeps your selected button in focus.
+- **Choose your audio output.** Open **Audio** during playback to switch between speakers, headphones, and other Windows outputs. Minova remembers your choice, falls back to the Windows default if the device disconnects, and leaves your system default unchanged.
+- **Close Minova during playback.** The X stays visible in windowed playback and the pop-out player. In fullscreen, move the pointer to reveal it with the other controls. Use the back arrow to leave playback without closing the app.
 
-- Open **Playback Info** with the info button or **I** to see stream resolution, HDR signal, audio, decoder, and playback mode. If Direct Play fails, Minova shows why it switched to Plex conversion and resumes from the last playback position.
-- Audio and subtitle choices, including subtitles Off, carry across episodes of the same show when matching tracks are available.
-- Back returns to the same poster, shelf position, and page scroll in both desktop interfaces.
-- Right-click a Continue Watching card for **Start over**, **Go to series** on episodes, and **Hide**. Hidden cards keep their Plex watch progress and can be restored in Settings.
-- Hover over the seek bar for a timestamp and a preview image when Plex has generated one. The hover popup also indicates when Plex has no thumbnail for the title.
+These changes apply to both the Classic and Experimental desktop interfaces.
 
-Users on 1.0.0 need to install a newer build manually once because 1.0.0 did not contain the updater. Versions 1.0.2 and newer can discover and install this release from inside the app.
+## Installation
+
+Use the in-app updater or download `Minova-Cinema-Desktop-1.1.5-Setup.exe`. The installer is unsigned, so Windows may display an unknown publisher warning.
 
 ## Installer verification
 
-`Minova-Cinema-Desktop-1.1.4-Setup.exe`
-
-SHA-256: `22FF8B7ABE711204BF864AE15DA0DD987ED5DFFEED835C50FEABCC0409DD2585`
+SHA-256 `EEF4B76397A3F161F4F5CAB2E68F4C4DC557E7561A145FBF5FB662599F9ED7D9`

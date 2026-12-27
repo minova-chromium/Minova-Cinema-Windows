@@ -26,7 +26,7 @@ svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColo
   min-height: 108px;
   align-items: flex-start;
   gap: 16px;
-  padding: 24px 18px 34px 28px;
+  padding: 24px 156px 34px 28px;
   cursor: move;
   touch-action: none;
   background: linear-gradient(to bottom, rgba(2, 6, 9, .92), rgba(2, 6, 9, .54) 55%, transparent);
@@ -39,7 +39,12 @@ svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColo
 .status-badges span { padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; color: #b9c7d1; background: rgba(8, 15, 21, .76); font-size: 10px; font-weight: 750; letter-spacing: .05em; }
 #enhancement-badge { color: #7feaf2; border-color: rgba(33, 217, 233, .28); }
 
-.playback-window-controls { display: flex; align-self: flex-start; margin: -24px -18px 0 2px; }
+.playback-window-controls { position: absolute; z-index: 12; display: flex; top: 0; right: 0; cursor: default; }
+.playback-window-controls [data-action="window-close"] svg { width: 16px; height: 16px; stroke-width: 1; }
+.playback-window-controls [data-action="window-close"]:hover { color: white; background: #c42b3b; }
+body.fullscreen .playback-window-controls [data-action="window-maximize"] { display: none; }
+body.fullscreen .controls-hidden .playback-window-controls:not(:focus-within) { visibility: hidden; }
+body.fullscreen .player-header { padding-right: 110px; }
 .playback-window-controls button { position: relative; display: grid; width: 46px; height: 36px; padding: 0; place-items: center; border: 0; border-radius: 0; color: #8799a5; background: rgba(4, 9, 13, .58); cursor: pointer; }
 .playback-window-controls button:hover { color: #fff; background: rgba(39, 53, 65, .92); }
 .minimize-glyph { width: 11px; height: 1px; background: currentColor; }
@@ -128,6 +133,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 .track-menu h3 { margin: 9px 11px 8px; color: var(--muted); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
 .track-menu button { display: flex; width: 100%; margin: 2px 0; padding: 12px; align-items: center; gap: 10px; border: 0; border-radius: 9px; color: #eaf1f5; background: transparent; text-align: left; }
 .track-menu button:hover, .track-menu button:focus-visible { background: #183141; }
+.track-menu button { overflow-wrap: anywhere; cursor: pointer; }
+.track-menu button::before { flex: 0 0 11px; }
+.audio-outputs { border-bottom: 1px solid var(--line); margin-bottom: 12px; padding-bottom: 6px; }
+.audio-outputs div { max-height: 21vh; overflow-y: auto; }
 .track-menu button.selected::before { content: "✓"; color: var(--cyan); font-weight: 800; }
 .track-menu button:not(.selected)::before { content: ""; width: 11px; }
 .playback-info-button { flex: 0 0 auto; margin-left: auto; }
@@ -161,12 +170,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
   .volume { width: 56px; }
 }
 
-body.mini-player .player-header { min-height: 66px; gap: 10px; padding: 10px 14px 18px; }
+body.mini-player .player-header { min-height: 66px; gap: 10px; padding: 10px 54px 18px 14px; }
 body.mini-player .player-header { cursor: move; touch-action: none; }
 body.mini-player .player-header button { cursor: pointer; }
 body.mini-player .player-header .status-badges,
 body.mini-player .title-block span { display: none; }
-body.mini-player .playback-window-controls { display: none; }
+body.mini-player .playback-window-controls button:not([data-action="window-close"]) { display: none; }
 body.mini-player .playback-info-button { display: none; }
 body.mini-player .title-block strong { padding-top: 7px; font-size: 14px; }
 body.mini-player .player-controls { left: 10px; right: 10px; bottom: 9px; min-height: 78px; padding: 9px 10px 8px; gap: 4px; border-radius: 13px; }

@@ -15,9 +15,10 @@ The Windows edition mirrors the Android TV 2.9 visual language while adapting it
 - Cast-member profiles with biography information, an IMDb link, and every matching title in the connected Plex libraries.
 - Series Play/Resume automatically selects an in-progress episode, the next unwatched episode, or episode one for a fresh series.
 - Embedded libmpv Direct Play with automatic Plex HLS conversion fallback.
-- Optional next-episode autoplay, immediate watched-state synchronization, and controls that preserve playback while changing volume.
+- Optional next-episode autoplay with a Next Up countdown and background Plex progress updates.
+- Choose an audio output during playback. Minova remembers the device and falls back to the Windows default if it disconnects.
 - D3D11 hardware decoding, native audio/subtitle track discovery, precise seeking, and fullscreen playback.
-- A movable, edge-resizable playback window with minimize/maximize controls; fullscreen remains optional.
+- A movable, resizable playback window with minimize, maximize, and close controls. The close button stays visible in windowed and pop-out playback.
 - GPU scaling plus optional ArtCNN High and Ultra shader modes for 1080p-and-lower video.
 - Plex timeline progress plus watched and Watchlist updates.
 - Continue elsewhere handoff with confirmed Plex progress saving and foreground Continue Watching refresh.

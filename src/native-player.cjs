@@ -13,8 +13,17 @@ const PROGRESS_UPDATE_INTERVAL_MS = 200;
 const MAX_VOLUME = 250;
 const PLAYER_PROPERTIES = [
   'time-pos', 'duration', 'pause', 'volume', 'mute', 'aid', 'sid', 'track-list',
-  'video-params', 'vo-configured', 'current-vo', 'hwdec-current', 'container-fps',
+  'video-params', 'vo-configured', 'current-vo', 'hwdec-current', 'container-fps', 'audio-device-list',
 ];
+
+function audioOutputs(devices) {
+  const outputs = [{ name: 'auto', description: 'Windows default' }];
+  for (const device of devices) {
+    if (!device?.name?.startsWith('wasapi/') || outputs.some((entry) => entry.name === device.name)) continue;
+    outputs.push({ name: device.name, description: device.description || device.name });
+  }
+  return outputs;
+}
 
 function clampVolume(value, fallback = 100) {
   const number = Number(value);
@@ -65,7 +74,7 @@ function safeTrack(track, index) {
 }
 
 class NativeMpvPlayer extends EventEmitter {
-  constructor({ window, client, item, directUrl, hlsUrl, directPlay = true, transcodeQuality = '', trackPreferences = {}, enhancement = 'balanced', shadowDetail = 'off', volume = 100 }) {
+  constructor({ window, client, item, directUrl, hlsUrl, directPlay = true, transcodeQuality = '', trackPreferences = {}, enhancement = 'balanced', shadowDetail = 'off', volume = 100, audioDevice = 'auto' }) {
     super();
     this.window = window;
     this.client = client;
@@ -80,6 +89,7 @@ class NativeMpvPlayer extends EventEmitter {
     this.shadowDetail = SHADOW_DETAIL_MODES.includes(shadowDetail) ? shadowDetail : 'off';
     this.shadowDetailKey = playbackPreferenceKey(item);
     this.volume = clampVolume(volume);
+    this.preferredDevice = audioDevice;
     this.process = null;
     this.windowBridge = null;
     this.socket = null;
@@ -88,6 +98,7 @@ class NativeMpvPlayer extends EventEmitter {
     this.pending = new Map();
     this.fallbackUsed = false;
     this.closed = false;
+    this.completed = false;
     this.handoffCommitted = false;
     this.timelineTimer = null;
     this.stateEmitTimer = null;
@@ -105,6 +116,8 @@ class NativeMpvPlayer extends EventEmitter {
       title: item.secondaryTitle ? `${item.title}  •  ${item.secondaryTitle}` : item.title,
       tracks: [],
       audioId: null,
+      audioDevice: 'auto',
+      audioDevices: audioOutputs([]),
       subtitleId: null,
       sourceWidth: item.technical?.width || 0,
       sourceHeight: item.technical?.height || 0,
@@ -141,8 +154,11 @@ class NativeMpvPlayer extends EventEmitter {
     await this.command(['set_property', 'http-header-fields', `X-Plex-Token: ${this.client.token},X-Plex-Client-Identifier: ${this.client.clientIdentifier || 'MinovaCinemaDesktop'},X-Plex-Product: Minova Cinema`]);
     await this.command(['set_property', 'volume', this.volume]);
     await this.observe();
+    await this.restoreAudioOutput();
     await this.applyEnhancement(this.enhancement);
     await this.loadMedia(this.directUrl);
+    if (this.closed || this.completed) return this.snapshot();
+    this.prepareNextEpisode();
     this.timelineTimer = setInterval(() => this.reportTimeline().catch(() => {}), 10000);
     this.emitState();
     return this.snapshot();
@@ -276,6 +292,14 @@ class NativeMpvPlayer extends EventEmitter {
     else if (name === 'pause') this.state.paused = Boolean(value);
     else if (name === 'volume') this.state.volume = Number(value) || 0;
     else if (name === 'mute') this.state.muted = Boolean(value);
+    else if (name === 'audio-device-list' && Array.isArray(value)) {
+      this.state.audioDevices = audioOutputs(value);
+      if (!this.state.audioDevices.some(({ name }) => name === this.state.audioDevice)) {
+        this.selectAudioOutput('auto').then(() => {
+          this.emit('notice', 'Audio device disconnected. Using Windows default.');
+        }).catch(() => this.emit('notice', 'Could not switch audio. Choose another output.'));
+      }
+    }
     else if (name === 'aid') this.state.audioId = value === false ? null : value;
     else if (name === 'sid') this.state.subtitleId = value === false ? null : value;
     else if (name === 'track-list') this.state.tracks = (value || []).map(safeTrack);
@@ -307,12 +331,24 @@ class NativeMpvPlayer extends EventEmitter {
     await this.command(['set_property', 'pause', false]);
     this.syncVideoBounds(this.window.getContentBounds(), true);
     await this.refreshProperties();
-    await this.reportTimeline('playing');
+    if (this.closed || this.completed) return;
+    await this.reportTimeline('playing').catch(() => {});
     this.emitState();
   }
 
+  prepareNextEpisode() {
+    if (this.item.kind !== 'episode' || !this.client.nextEpisode) return;
+    this.nextLookup = this.client.nextEpisode(this.item).then((episode) => {
+      this.nextEpisode = episode;
+      return episode;
+    }).catch(() => {
+      this.nextLookup = null; // Retry a failed prefetch once at the end.
+      return null;
+    });
+  }
+
   async endFile(message) {
-    if (this.closed) return;
+    if (this.closed || this.completed) return;
     if (message.reason === 'error' && !this.fallbackUsed && this.hlsUrl) {
       this.fallbackUsed = true;
       this.fallbackPosition = this.lastReadyPosition ?? ((this.item.viewOffsetMs || 0) / 1000);
@@ -337,15 +373,15 @@ class NativeMpvPlayer extends EventEmitter {
       return;
     }
     if (message.reason === 'eof') {
-      let watchedSynced = false;
-      try {
-        await this.client.setWatched(this.item.ratingKey, true);
-        watchedSynced = true;
-      } catch {
-        this.emit('notice', 'Playback finished, but Plex watched state could not be updated yet.');
-      }
-      await this.reportTimeline('stopped').catch(() => {});
-      this.emit('ended', { watchedSynced });
+      this.completed = true;
+      clearInterval(this.timelineTimer);
+      if (!this.nextLookup) this.prepareNextEpisode();
+      // Neither Plex request should keep the idle video surface on screen.
+      const synced = Promise.allSettled([
+        this.client.setWatched(this.item.ratingKey, true),
+        this.reportTimeline('stopped'),
+      ]).then(([watched]) => watched.status === 'fulfilled');
+      this.emit('ended', { synced, nextEpisode: this.nextEpisode, nextLookup: this.nextLookup });
       return;
     }
     if (message.reason === 'error') this.fail(`mpv could not play this item${message.file_error ? `: ${message.file_error}` : '.'}`);
@@ -390,6 +426,27 @@ class NativeMpvPlayer extends EventEmitter {
       this.trackPreferences[type] = preference;
       this.emit('track-preference', type, preference);
     }
+    this.emitState();
+  }
+
+  async refreshAudioOutputs() {
+    const devices = await this.command(['get_property', 'audio-device-list']).catch(() => null);
+    if (devices) this.propertyChanged('audio-device-list', devices);
+  }
+
+  async restoreAudioOutput() {
+    if (this.preferredDevice === 'auto') return;
+    await this.refreshAudioOutputs();
+    await this.selectAudioOutput(this.preferredDevice).catch(() => this.emit('notice', 'Using Windows default audio.'));
+  }
+
+  async selectAudioOutput(name) {
+    if (!this.state.audioDevices.some((device) => device.name === name)) {
+      throw new Error('That audio device is no longer available.');
+    }
+    if (name === this.state.audioDevice) return;
+    await this.command(['set_property', 'audio-device', name]);
+    this.state.audioDevice = name;
     this.emitState();
   }
 
@@ -449,6 +506,8 @@ class NativeMpvPlayer extends EventEmitter {
       this.emitState();
       await this.command(['cycle', 'mute']);
     }
+    else if (action === 'audio-outputs') await this.refreshAudioOutputs();
+    else if (action === 'audio-output') await this.selectAudioOutput(value);
     else if (action === 'audio') await this.selectTrack('audio', value);
     else if (action === 'subtitle') await this.selectTrack('sub', value);
     else if (action === 'enhancement') await this.applyEnhancement(String(value));
@@ -570,7 +629,8 @@ class NativeMpvPlayer extends EventEmitter {
     if (bridge?.stdin && !bridge.stdin.destroyed && !bridge.stdin.writableEnded) {
       try { bridge.stdin.end('hide\nquit\n', () => {}); } catch {}
     }
-    if (!this.handoffCommitted) await this.reportTimeline('stopped').catch(() => {});
+    const stopped = !this.handoffCommitted && !this.completed
+      ? this.reportTimeline('stopped').catch(() => {}) : null;
     if (this.socket && !this.socket.destroyed) {
       try { this.socket.write(`${JSON.stringify({ command: ['quit'] })}\n`); } catch {}
       this.socket.destroy();
@@ -581,6 +641,7 @@ class NativeMpvPlayer extends EventEmitter {
     }
     for (const pending of this.pending.values()) pending.reject(new Error('Native player closed.'));
     this.pending.clear();
+    await stopped;
   }
 }
 

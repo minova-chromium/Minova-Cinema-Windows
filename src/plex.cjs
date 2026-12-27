@@ -390,13 +390,30 @@ class PlexClient {
 
   async nextEpisode(content = {}) {
     if (content.kind !== 'episode' || !content.grandparentRatingKey) return null;
-    const seasons = (await this.children(content.grandparentRatingKey))
-      .filter((item) => item.kind === 'season')
-      .sort(episodeOrder);
-    const episodeGroups = await Promise.all(seasons.map((season) => this.children(season.ratingKey)));
-    const episodes = episodeGroups.flat().filter((item) => item.kind === 'episode').sort(episodeOrder);
-    const currentIndex = episodes.findIndex((item) => item.ratingKey === content.ratingKey);
-    return currentIndex >= 0 ? episodes[currentIndex + 1] || null : null;
+    const episodesIn = async (key) => (await this.children(key))
+      .filter((item) => item.kind === 'episode').sort(episodeOrder);
+    const loadSeasons = async () => (await this.children(content.grandparentRatingKey))
+      .filter((item) => item.kind === 'season').sort(episodeOrder);
+    // The usual case only needs the current season. Resolve other seasons lazily.
+    let seasons;
+    let seasonKey = content.parentRatingKey;
+    if (!seasonKey) {
+      seasons = await loadSeasons();
+      seasonKey = seasons.find((s) => Number(s.seasonNumber) === Number(content.seasonNumber))?.ratingKey;
+      if (!seasonKey) return null;
+    }
+    const current = await episodesIn(seasonKey);
+    const position = current.findIndex((item) => item.ratingKey === content.ratingKey);
+    if (position < 0) return null;
+    if (current[position + 1]) return current[position + 1];
+    seasons ??= await loadSeasons();
+    const index = seasons.findIndex((season) => season.ratingKey === seasonKey);
+    if (index < 0) return null;
+    for (const season of seasons.slice(index + 1)) {
+      const [first] = await episodesIn(season.ratingKey);
+      if (first) return first;
+    }
+    return null;
   }
 
   async setWatched(ratingKey, watched) {

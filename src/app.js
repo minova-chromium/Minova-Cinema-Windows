@@ -22,7 +22,6 @@ const state = {
   update: { status: 'idle', currentVersion: '', availableVersion: null, progress: 0, message: 'Automatic update checks are enabled.' },
 };
 let dismissedUpdateVersion = null;
-let nextUpTimer = null;
 
 const tabs = [
   ['home', 'Home'], ['movies', 'Movies'], ['series', 'Series'],
@@ -605,6 +604,11 @@ function personPage(profile) {
 
 function nextUpPage(route) {
   const episode = route.episode;
+  if (!episode) return `<div class="screen next-up-page"><section class="next-up-card">
+    <span class="eyebrow">Episode finished</span>
+    <p role="status">Looking for the next episode…</p>
+    <button class="secondary" data-action="cancel-next">Back to details</button>
+  </section></div>`;
   const bg = episode.backdropPath || episode.posterPath;
   return `<div class="screen next-up-page">
     <div class="detail-bg">${bg ? `<img src="${art(bg)}" alt="" aria-hidden="true">` : ''}</div>
@@ -612,7 +616,7 @@ function nextUpPage(route) {
       <span class="eyebrow">Next episode</span>
       <h1>${esc(episode.title)}</h1>
       <p class="meta">${esc(episode.secondaryTitle || metadata(episode))}</p>
-      <p>${route.autoplay ? `Playing automatically in ${route.seconds} seconds.` : 'Autoplay is off. Start the episode when you are ready.'}</p>
+      <p>${route.autoplay ? `Playing automatically in <span id="next-countdown">${route.seconds}</span> seconds.` : 'Autoplay is off. Start the episode when you are ready.'}</p>
       <div class="actions">
         <button class="primary" data-action="play-next" data-key="${esc(episode.ratingKey)}">▶ &nbsp;Play now</button>
         <button class="secondary" data-action="toggle-autoplay">${route.autoplay ? 'Disable autoplay' : 'Enable autoplay'}</button>
@@ -639,7 +643,6 @@ const browsePosition = createBrowsePosition(appRoot, state);
 function render() {
   browsePosition.capture();
   continueWatchingMenu.close();
-  clearTimeout(nextUpTimer);
   if (!state.config) { appRoot.innerHTML = loading('Starting Minova Cinema…'); refreshUpdateDialog(); return; }
   if (!state.config.connected && !state.config.demoMode) { appRoot.innerHTML = onboarding(); bindPage(); refreshUpdateDialog(); return; }
   if (state.loading) { appRoot.innerHTML = loading(); refreshUpdateDialog(); return; }
@@ -653,13 +656,7 @@ function render() {
   bindPage();
   browsePosition.restore();
   refreshUpdateDialog();
-  if (state.route.type === 'next-up' && state.route.autoplay) {
-    nextUpTimer = setTimeout(() => {
-      if (state.route.type !== 'next-up' || !state.route.autoplay) return;
-      if (state.route.seconds <= 1) play(state.route.episode.ratingKey, { replace: true });
-      else { state.route.seconds -= 1; render(); }
-    }, 1000);
-  }
+  scheduleNextEpisode(state.route, play);
 }
 
 function bindPage() {
@@ -742,6 +739,7 @@ function visibleElements(selector, root = document) {
 }
 
 function initialFocus() {
+  if (state.route.type === 'next-up') return document.querySelector('.next-up-card button');
   if (state.route.type === 'detail') return document.querySelector('.detail-copy .primary') || document.querySelector('.detail-copy .secondary') || document.querySelector('.back-button');
   if (state.route.type === 'collection') return document.querySelector('.collections-page .back-button, .collections-page .media-card');
   if (state.route.type === 'settings') return document.querySelector('.topbar [data-action="settings"], #quality');
@@ -1114,13 +1112,16 @@ async function openCollection(key) {
 async function play(key, { replace = false, restart = false } = {}) {
   const previousRoute = state.route;
   if (!replace) state.routeStack.push(previousRoute);
-  state.route = { type: 'player', payload: null };
+  const starting = { type: 'player', payload: null };
+  state.route = starting;
   render();
   try {
     const payload = await window.minova.nativePlayer.start(key, state.config.quality || 'original', restart);
+    if (state.route !== starting) return;
     state.route = { type: 'player', payload };
     render();
   } catch (error) {
+    if (state.route !== starting) return;
     if (!replace) state.routeStack.pop();
     state.route = previousRoute;
     render();
@@ -1332,24 +1333,7 @@ function recordLocalViewingSignal(playback) {
   item.viewedCount = Math.max(1, Number(item.viewedCount || 0));
 }
 
-window.minova.nativePlayer.onClosed((result = {}) => {
-  if (state.route.type !== 'player') return;
-  const playback = { ...(state.route.payload || {}), ...(result.completed || {}) };
-  recordLocalViewingSignal(playback);
-  if (result.reason === 'ended' && result.nextEpisode) {
-    state.route = {
-      type: 'next-up', episode: result.nextEpisode, seconds: 10,
-      autoplay: result.autoplayEnabled !== false,
-    };
-  } else {
-    state.route = state.routeStack.pop() || { type: 'browse' };
-  }
-  render();
-  syncCatalog(null, { silent: true }).then((changed) => {
-    recordLocalViewingSignal(playback);
-    if (changed) render();
-  });
-});
+bindPlaybackTransition({ state, render, syncCatalog, recordLocalViewingSignal, showToast });
 
 window.minova.nativePlayer.onHandoffCompleted((payload) => {
   const position = Math.max(0, Number(payload?.position) || 0);
@@ -1643,6 +1627,7 @@ window.__showPlexSignInPreview = function showPlexSignInPreview(status) {
 };
 
 window.addEventListener('focus', () => {
+  if (['player', 'next-up'].includes(state.route.type)) return;
   if (state.config?.connected && state.catalog && Date.now() - state.catalogSyncedAt > 15000) {
     syncCatalog(null, { silent: true }).then((changed) => { if (changed) render(); });
   }

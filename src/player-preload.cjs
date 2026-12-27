@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('nativePlayer', {
   info: () => ipcRenderer.invoke('native-player:info'),
   handoff: () => ipcRenderer.invoke('native-player:handoff'),
   close: () => ipcRenderer.invoke('native-player:close'),
+  closeApp: () => ipcRenderer.invoke('window:close'),
   fullscreen: () => ipcRenderer.invoke('window:fullscreen'),
   miniPlayer: (enabled) => ipcRenderer.invoke('window:mini-player', enabled),
   pinMiniPlayer: (enabled) => ipcRenderer.invoke('window:mini-player-pin', enabled),
